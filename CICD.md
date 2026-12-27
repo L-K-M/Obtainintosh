@@ -148,9 +148,10 @@ The workflow:
    Tauri's `beforeBuildCommand` generates the license notices
    (`scripts/notices.sh`) that the bundle config places in each package.
    After the upload, each leg checks them in what it built (the macOS legs
-   also inside the `.dmg`); the Linux leg first adds the notices and source
-   pointers for the Ubuntu libraries and the runtime inside the AppImage and
-   then replaces the uploaded AppImage.
+   also inside the `.dmg`). The Linux leg first repacks the AppImage: it adds
+   the notices and source pointers for the Ubuntu libraries and the runtime,
+   and takes out libwayland-client, which has to come from the system. Then it
+   replaces the uploaded AppImage.
 3. **Builds the Flatpak** in a job of its own: `scripts/build-flatpak.sh`
    repacks a `.deb` built on Ubuntu 24.04.
 4. **Publishes the release** (flips it from draft to published) once all build

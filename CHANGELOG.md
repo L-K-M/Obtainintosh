@@ -16,6 +16,8 @@
 - Ship an `.rpm` for Fedora and openSUSE and a Flatpak for any distribution.
   To see installed programs, the Flatpak asks for the permission to run the
   package tools outside its sandbox; the README explains it.
+- The AppImage starts on distributions with a recent Mesa, such as Fedora 45.
+  An old Wayland library inside it left the window empty there.
 - Track one program of a release that carries several, chosen under Program
   in Release.
 - Track fonts, both in releases and as files in a repository that publishes
