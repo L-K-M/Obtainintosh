@@ -188,4 +188,10 @@
     .app-table :global(.data-view th.col-name) {
         padding-left: 49px;
     }
+
+    /* The table hides what its cells can't hold, which cut off their help
+       balloons. */
+    .app-table :global(.data-view td:is(.col-name, .col-status, .col-actions)) {
+        overflow: visible;
+    }
 </style>

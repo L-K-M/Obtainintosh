@@ -23,6 +23,8 @@
 - Export the list of programs to a file and import it on another computer.
 - Say so when a Forgejo repository has its releases turned off.
 - Linux: keep the window's active look while it is dragged.
+- Show the help balloons in the list of programs, such as the reason for a
+  failed check. The table cut them off.
 - Ship the license notices of the bundled third-party code in every package
   (macOS app, `.deb`, `.rpm`, AppImage, Flatpak) and show them from the About
   dialog's Licenses button. Linux packages also gain AppStream metadata and a
