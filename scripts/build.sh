@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Build Obtainintosh. Targets:
 #   linux    .deb + .AppImage via Tauri (tauri.linux.conf.json) -> src-tauri/target/release/bundle/
+#   rpm      .rpm via scripts/build-rpm.sh                      -> dist/
 #   flatpak  .flatpak via scripts/build-flatpak.sh              -> dist/
 #   macos    .app + .dmg via Tauri                              -> src-tauri/target/<triple>/release/bundle/
 # With no target it builds everything this machine can build; naming a target
@@ -8,6 +9,7 @@
 #
 #   scripts/build.sh            # build what this machine can build
 #   scripts/build.sh linux      # .deb + .AppImage only
+#   scripts/build.sh rpm        # .rpm only
 #   scripts/build.sh flatpak    # .flatpak only
 #   scripts/build.sh macos      # .app + .dmg only
 #   scripts/build.sh --check    # print the build plan, build nothing
@@ -31,7 +33,7 @@ for arg in "$@"; do
     --install) INSTALL=1 ;;
     --run) RUN=1 ;;
     -h|--help) awk 'NR==1 && /^#!/ {next} /^set -euo pipefail/{next} /^#/ {sub(/^# ?/,""); print; next} {exit}' "$0"; exit 0 ;;
-    linux|flatpak|macos) TARGETS+=("$arg"); EXPLICIT=1 ;;
+    linux|rpm|flatpak|macos) TARGETS+=("$arg"); EXPLICIT=1 ;;
     *) echo "!! unknown argument: $arg (see --help)" >&2; exit 1 ;;
   esac
 done
@@ -48,7 +50,7 @@ if [[ $INSTALL -eq 1 || $RUN -eq 1 ]]; then
   fi
 fi
 
-[[ ${#TARGETS[@]} -eq 0 ]] && TARGETS=(linux flatpak macos)
+[[ ${#TARGETS[@]} -eq 0 ]] && TARGETS=(linux rpm flatpak macos)
 
 VERSION="$(sed -n 's/^  "version": "\([^"]*\)".*/\1/p' src-tauri/tauri.conf.json)"
 
@@ -80,7 +82,7 @@ if [[ $CHECK -eq 1 ]]; then
   echo "==> plan"
   echo "-- targets:  ${TARGETS[*]}${EXPLICIT:+ (explicit)}"
   echo "-- version:  $VERSION"
-  for t in node npm cargo rustc flatpak-builder; do
+  for t in node npm cargo rustc rpmbuild flatpak-builder; do
     printf -- "-- %-18s %s\n" "$t:" "$(command -v "$t" 2>/dev/null || echo missing)"
   done
   exit 0
@@ -115,6 +117,29 @@ for target in "${TARGETS[@]}"; do
         OK+=("linux → src-tauri/target/release/bundle/")
       else
         FAILED+=("linux")
+      fi
+      ;;
+    rpm)
+      echo "==> rpm"
+      if [[ "$(uname -s)" != "Linux" ]]; then
+        skip_or_fail rpm "the .rpm builds on Linux"; continue
+      fi
+      if ! have cargo; then
+        skip_or_fail rpm "Rust toolchain not installed"; continue
+      fi
+      if ! have rpmbuild || ! have dpkg-deb; then
+        skip_or_fail rpm "rpmbuild or dpkg-deb not installed"; continue
+      fi
+      frontend || { FAILED+=("rpm"); continue; }
+      # Repacks the .deb, which the linux target may have built already.
+      deb="src-tauri/target/release/bundle/deb/Obtainintosh_${VERSION}_$(dpkg --print-architecture).deb"
+      if [[ " ${OK[*]-} " != *" linux "* ]]; then
+        npm run --silent tauri -- build --bundles deb || { FAILED+=("rpm"); continue; }
+      fi
+      if scripts/build-rpm.sh "$deb" dist; then
+        OK+=("rpm → dist/")
+      else
+        FAILED+=("rpm")
       fi
       ;;
     flatpak)

@@ -71,6 +71,10 @@ DESKTOP="$WORK/stage/share/applications/$APP_ID.desktop"
 METAINFO="$WORK/stage/share/metainfo/$APP_ID.metainfo.xml"
 [ -f "$METAINFO" ] || die "no $APP_ID.metainfo.xml inside $DEB"
 sed -i "s|<launchable type=\"desktop-id\">[^<]*</launchable>|<launchable type=\"desktop-id\">$APP_ID.desktop</launchable>|" "$METAINFO"
+# Software centers and `flatpak list` read the version from here.
+VERSION="$(dpkg-deb -f "$DEB" Version)"
+sed -i "s|^</component>|  <releases>\n    <release version=\"$VERSION\" date=\"$(date -u +%F)\"/>\n  </releases>\n</component>|" "$METAINFO"
+grep -q "<release version=\"$VERSION\"" "$METAINFO" || die "could not add the version to $METAINFO"
 # The launcher resolves Icon= through flatpak's exported name.
 sed -i "s|^Icon=.*|Icon=$APP_ID|" "$DESKTOP"
 if ! find "$WORK/stage/share/icons" "$WORK/stage/share/pixmaps" -name "$APP_ID.*" -print -quit 2>/dev/null | grep -q .; then
@@ -107,7 +111,6 @@ for notice in copyright Third-Party-Notices.txt Rust-Licenses.html; do
     die "missing /app/share/doc/obtainintosh/$notice in the Flatpak"
 done
 
-VERSION="$(dpkg-deb -f "$DEB" Version)"
 BUNDLE="$ROOT/dist/Obtainintosh-$VERSION-linux.flatpak"
 flatpak build-bundle --runtime-repo="$FLATHUB_REPO" \
   "$WORK/repo" "$BUNDLE" "$APP_ID"

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- AppStream metadata for Linux software centers. tauri.linux.conf.json
      installs it in the .deb and the AppImage; scripts/build-flatpak.sh points
-     the launchable at the Flatpak's renamed desktop file. -->
+     the launchable at the Flatpak's renamed desktop file and adds the version. -->
 <component type="desktop-application">
   <id>ch.lkmc.obtainintosh</id>
   <metadata_license>CC0-1.0</metadata_license>
@@ -10,8 +10,9 @@
   <summary>Track GitHub and Forgejo releases</summary>
   <description>
     <p>
-      Obtainintosh tracks programs published as GitHub and Forgejo releases,
-      checks them for new versions, and downloads and installs updates.
+      Obtainintosh tracks programs and fonts published as GitHub and Forgejo
+      releases, checks them for new versions and downloads the package that
+      fits your system.
     </p>
   </description>
   <developer id="ch.lkmc">
@@ -25,4 +26,5 @@
   <url type="homepage">https://github.com/L-K-M/Obtainintosh</url>
   <url type="bugtracker">https://github.com/L-K-M/Obtainintosh/issues</url>
   <launchable type="desktop-id">Obtainintosh.desktop</launchable>
+  <content_rating type="oars-1.1"/>
 </component>

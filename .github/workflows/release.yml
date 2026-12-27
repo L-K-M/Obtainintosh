@@ -152,9 +152,10 @@ jobs:
   # ---------------------------------------------------------------------------
   # Desktop bundles: macOS .dmg on Apple Silicon and Intel, plus Ubuntu/Linux
   # .deb and .AppImage on x86_64 (the Linux bundle targets live in
-  # src-tauri/tauri.linux.conf.json). The Linux leg builds on the oldest
-  # supported Ubuntu LTS runner so the binaries link against a glibc old
-  # enough for the systems users actually run.
+  # src-tauri/tauri.linux.conf.json), and the .deb's files as an .rpm for
+  # Fedora and openSUSE. The Linux leg builds on the oldest supported Ubuntu
+  # LTS runner so the binaries link against a glibc old enough for the
+  # systems users actually run.
   # ---------------------------------------------------------------------------
   build-desktop:
     name: Desktop (${{ matrix.platform }} ${{ matrix.args }})
@@ -182,15 +183,16 @@ jobs:
 
       # Tauri v2 needs the webkit2gtk 4.1 series to compile, plus patchelf and
       # xdg-utils for the AppImage bundler (linuxdeploy's GTK plugin shells
-      # out to xdg-open), and squashfs-tools for scripts/appimage-notices.py;
-      # macOS runners have everything out of the box.
+      # out to xdg-open), squashfs-tools for scripts/appimage-notices.py and
+      # rpm for scripts/build-rpm.sh; macOS runners have everything out of
+      # the box.
       - name: Install Tauri system dependencies (Linux)
         if: startsWith(matrix.platform, 'ubuntu')
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file \
             libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev patchelf xdg-utils \
-            squashfs-tools
+            squashfs-tools rpm
 
       - name: Set up Node
         uses: actions/setup-node@v7
@@ -309,6 +311,17 @@ jobs:
           grep -q 'type2-runtime' "$tmp/squashfs-root/$doc/Third-Party-Notices.txt"
 
           gh release upload "$RELEASE_TAG" "$appimage" --clobber
+
+      # Fedora and openSUSE install the .rpm in clean containers before it is
+      # attached.
+      - name: Build, test and attach the RPM package
+        if: startsWith(matrix.platform, 'ubuntu')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          scripts/build-rpm.sh src-tauri/target/release/bundle/deb/*.deb dist
+          scripts/test-rpm.sh dist/obtainintosh-*.rpm sh -c 'command -v obtainintosh'
+          gh release upload "$RELEASE_TAG" dist/obtainintosh-*.rpm --clobber
 
   # ---------------------------------------------------------------------------
   # Linux Flatpak: repacks a freshly built .deb under the flatpak /app prefix,
