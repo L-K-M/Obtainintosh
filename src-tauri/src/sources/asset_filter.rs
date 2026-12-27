@@ -26,6 +26,8 @@ const WILDCARDS: [char; 2] = ['*', '?'];
 /// before the shorter ones they end with: the first match wins.
 const PACKAGE_SUFFIXES: &[&str] = &[
     ".app.tar.gz",
+    ".pkg.tar.zst",
+    ".pkg.tar.xz",
     ".tar.gz",
     ".tar.xz",
     ".tar.bz2",
@@ -60,10 +62,43 @@ const PACKAGE_SUFFIXES: &[&str] = &[
 /// here, so a program name always ends before the platform part of a file
 /// name, also when a version is fused on (`macos14`, `win11`).
 const OS_WORDS: &[&str] = &[
-    "mac", "macos", "macosx", "osx", "darwin", "apple", "linux", "linux32", "linux64", "ubuntu",
-    "debian", "fedora", "rhel", "centos", "alpine", "windows", "win", "win32", "win64", "android",
-    "ios", "ipados", "tvos", "watchos", "freebsd", "openbsd", "netbsd", "solaris", "illumos",
+    "mac",
+    "macos",
+    "macosx",
+    "osx",
+    "darwin",
+    "apple",
+    "linux",
+    "linux32",
+    "linux64",
+    "ubuntu",
+    "debian",
+    "fedora",
+    "rhel",
+    "centos",
+    "opensuse",
+    "suse",
+    "archlinux",
+    "alpine",
+    "windows",
+    "win",
+    "win32",
+    "win64",
+    "android",
+    "ios",
+    "ipados",
+    "tvos",
+    "watchos",
+    "freebsd",
+    "openbsd",
+    "netbsd",
+    "solaris",
+    "illumos",
 ];
+
+/// Short names of distributions in rpm file names, which only mean that with
+/// a version fused on: `fc45`, `el9`.
+const RPM_TAGS: &[&str] = &["fc", "el"];
 
 /// Words that describe a build of the program rather than the program: the
 /// architectures the pickers recognise (`x86_64` splits into `x86` and `64`),
@@ -83,6 +118,7 @@ const BUILD_WORDS: &[&str] = &[
     "x86",
     "x64",
     "amd64",
+    "noarch",
     "intel",
     "silicon",
     "applesilicon",
@@ -98,6 +134,11 @@ const BUILD_WORDS: &[&str] = &[
     "bundle",
     "bin",
 ];
+
+/// Names for "runs on any CPU" in Debian and Arch packages. They are ordinary
+/// words, so they count as part of the program's name unless they end the file
+/// name.
+const ANY_CPU_WORDS: &[&str] = &["all", "any"];
 
 /// Shortest commit hash treated as one; `git describe` abbreviates to 7.
 const MIN_COMMIT_HASH_LEN: usize = 7;
@@ -182,14 +223,20 @@ impl AssetFilter {
 /// ```text
 ///   seance_1.9.0-1_amd64.deb          → seance
 ///   seance-sync-macos-arm64.tar.gz    → seance-sync
+///   install-all_1.0_all.deb           → install-all
 ///   Mac-Mouse-Fix-3.0.dmg             → mac-mouse-fix   (first word always counts)
 ///   1.0-linux.tar.gz                  → None            (only a version)
 /// ```
 pub fn program_name(file_name: &str) -> Option<String> {
     let words = words(file_name);
-    let (first, rest) = words.split_first()?;
+    let (first, mut rest) = words.split_first()?;
     if is_bare_version(first) {
         return None;
+    }
+    if let Some((last, before)) = rest.split_last() {
+        if ANY_CPU_WORDS.contains(&last.as_str()) {
+            rest = before;
+        }
     }
 
     let mut name = vec![first.as_str()];
@@ -285,13 +332,14 @@ fn is_apple_chip(word: &str) -> bool {
 }
 
 /// An operating system name with its version fused on: `macos14`, `win11`,
-/// `ubuntu2204`.
+/// `ubuntu2204`, `fc45`.
 fn is_versioned_os(word: &str) -> bool {
     let Some(split) = word.find(|c: char| c.is_ascii_digit()) else {
         return false;
     };
     let (os, version) = word.split_at(split);
-    OS_WORDS.contains(&os) && version.chars().all(|c| c.is_ascii_digit())
+    (OS_WORDS.contains(&os) || RPM_TAGS.contains(&os))
+        && version.chars().all(|c| c.is_ascii_digit())
 }
 
 /// Whole-string match where `*` stands for any run of characters and `?` for
@@ -379,6 +427,15 @@ mod tests {
             ("tool-macos14-arm64.zip", "tool"),
             ("tool-win11-x64.zip", "tool"),
             ("tool-ubuntu2204.deb", "tool"),
+            // rpm and pacman
+            ("tool-1.0-1.fc45.x86_64.rpm", "tool"),
+            ("tool-el9.x86_64.rpm", "tool"),
+            ("tool-suse.x86_64.rpm", "tool"),
+            ("tool-1.0-1-any.pkg.tar.zst", "tool"),
+            ("tool.pkg.tar.zst", "tool"),
+            // Builds for any CPU
+            ("tool-noarch.rpm", "tool"),
+            ("tool_all.deb", "tool"),
             // Packaging variants of the same program
             ("Tool-Setup-1.0.pkg", "tool"),
             ("tool-portable-linux.zip", "tool"),
@@ -401,6 +458,8 @@ mod tests {
             ("v2ray-linux-64.zip", "v2ray"),
             ("tool-cli-linux-x64.tar.gz", "tool-cli"),
             ("tool-nightly-linux.zip", "tool-nightly"),
+            ("install-all_1.0_all.deb", "install-all"),
+            ("any-video-player.dmg", "any-video-player"),
             ("Séance-macos.zip", "séance"),
             ("My App 1.0.dmg", "my-app"),
         ];

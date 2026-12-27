@@ -1,4 +1,5 @@
 use crate::font_file;
+use crate::linux_system::{names_distribution, BuildFit, LinuxSystem, PackageFormat};
 use crate::models::{Release, ReleasePrograms, SourceType};
 use anyhow::{Context, Result};
 use serde::Deserialize;
@@ -8,7 +9,7 @@ mod asset_filter;
 mod remote_font;
 mod repository_fonts;
 
-use asset_filter::program_name;
+pub(crate) use asset_filter::program_name;
 pub use asset_filter::AssetFilter;
 use repository_fonts::{RepositoryFonts, Tree};
 
@@ -89,9 +90,14 @@ struct ReleaseAsset {
 
 impl ForgeRelease {
     /// Turns the forge's release into ours, picking the asset this machine can
-    /// use — of the filtered program, when there is a filter.
-    fn build_release(&self, filter: Option<&AssetFilter>) -> Result<Release> {
-        let asset = find_compatible_asset(&self.assets, filter).with_context(|| {
+    /// use — of the filtered program, when there is a filter, and in the
+    /// format the program is installed in, when the release has it.
+    fn build_release(
+        &self,
+        filter: Option<&AssetFilter>,
+        installed: Option<PackageFormat>,
+    ) -> Result<Release> {
+        let asset = find_compatible_asset(&self.assets, filter, installed).with_context(|| {
             format!("Selected release has no {PLATFORM_LABEL}-compatible asset")
         })?;
 
@@ -106,7 +112,7 @@ impl ForgeRelease {
     }
 
     fn has_compatible_asset(&self, filter: Option<&AssetFilter>) -> bool {
-        find_compatible_asset(&self.assets, filter).is_some()
+        find_compatible_asset(&self.assets, filter, None).is_some()
     }
 
     /// The programs this release offers this platform, and the one an entry
@@ -115,7 +121,7 @@ impl ForgeRelease {
         ReleasePrograms {
             version: clean_version_tag(&self.tag_name),
             programs: self.platform_programs(),
-            default_program: find_compatible_asset(&self.assets, None)
+            default_program: find_compatible_asset(&self.assets, None, None)
                 .and_then(|asset| program_name(&asset.name)),
         }
     }
@@ -333,7 +339,10 @@ fn target_cpu_arch() -> CpuArch {
 const UNSUPPORTED_CPU_MARKERS: &[&str] = &[
     "armv5",
     "armv6",
+    "armv6l",
     "armv7",
+    "armv7l",
+    "armv7hl",
     "armel",
     "armhf",
     "i386",
@@ -341,6 +350,7 @@ const UNSUPPORTED_CPU_MARKERS: &[&str] = &[
     "i586",
     "i686",
     "i786",
+    "ia32",
     "x86_32",
     "x86-32",
     // 32-bit x86 by long-standing convention, like the win32/linux32 pairing.
@@ -352,8 +362,10 @@ const UNSUPPORTED_CPU_MARKERS: &[&str] = &[
     "ppc64le",
     "mips",
     "mipsel",
+    "mipsle",
     "mips64",
     "mips64el",
+    "mips64le",
     "s390x",
     "sparc",
     "sparc64",
@@ -384,15 +396,17 @@ impl GitHubAdapter {
     }
 
     /// The release to install the filtered program from, or the repository's
-    /// only program when there is no filter.
+    /// only program when there is no filter. `installed` is the format the
+    /// program is installed in already, which an update should keep.
     pub async fn get_latest_release(
         &self,
         repo_url: &str,
         filter: Option<&AssetFilter>,
+        installed: Option<PackageFormat>,
     ) -> Result<Release> {
         match self.resolve_release(repo_url, filter).await? {
             Published::Release(release) => {
-                let release = release.build_release(filter)?;
+                let release = release.build_release(filter, installed)?;
                 Ok(with_declared_font_version(release, Self::get_file).await)
             }
             Published::Fonts(fonts) => fonts.release(filter, Self::get_file).await,
@@ -590,17 +604,19 @@ impl ForgejoAdapter {
     }
 
     /// The release to install the filtered program from, or the repository's
-    /// only program when there is no filter.
+    /// only program when there is no filter. `installed` is the format the
+    /// program is installed in already, which an update should keep.
     pub async fn get_latest_release(
         &self,
         repo_url: &str,
         filter: Option<&AssetFilter>,
+        installed: Option<PackageFormat>,
     ) -> Result<Release> {
         let auth = self.download_auth(repo_url)?;
         let get_file = |url: &str| auth.authorize(http_client().get(url), url);
         match self.resolve_release(repo_url, filter).await? {
             Published::Release(release) => {
-                let release = release.build_release(filter)?;
+                let release = release.build_release(filter, installed)?;
                 Ok(with_declared_font_version(release, get_file).await)
             }
             Published::Fonts(fonts) => fonts.release(filter, get_file).await,
@@ -1039,12 +1055,16 @@ fn same_origin(a: &str, b: &str) -> bool {
 /// A filter narrows the candidates to one program before the picker ranks
 /// them, so its platform preferences still apply within that program.
 ///
+/// `installed` is the format the program is installed in already, for the
+/// Linux picker to stay with.
+///
 /// Dispatches with `cfg!` rather than `#[cfg]` so both platform pickers are
 /// compiled — and their tests run — everywhere; the unused one is eliminated
 /// as dead code in release builds.
 fn find_compatible_asset<'a>(
     assets: &'a [ReleaseAsset],
     filter: Option<&AssetFilter>,
+    installed: Option<PackageFormat>,
 ) -> Option<&'a ReleaseAsset> {
     let candidates = assets
         .iter()
@@ -1052,7 +1072,12 @@ fn find_compatible_asset<'a>(
     if cfg!(target_os = "macos") {
         find_macos_asset_for_arch(candidates, target_cpu_arch())
     } else {
-        find_linux_asset_for_arch(candidates, target_cpu_arch())
+        find_linux_asset(
+            candidates,
+            target_cpu_arch(),
+            LinuxSystem::current(),
+            installed,
+        )
     }
 }
 
@@ -1154,91 +1179,34 @@ fn find_macos_asset_for_arch<'a>(
     }
 }
 
-/// The Linux counterpart of `find_macos_asset_for_arch`, sharing its shape:
-/// filter by package format and filename markers, then rank by (architecture,
-/// package format) with the asset name as the tiebreaker.
+/// The Linux counterpart of `find_macos_asset_for_arch`: filters by package
+/// format, platform and CPU, then takes the best rank, with the asset name as
+/// the tiebreaker.
 ///
-/// `.deb` ranks first because it is the native package on the Ubuntu systems
-/// this build targets, ahead of the distribution-independent `.AppImage`.
-/// `.rpm` is deliberately not accepted — it is a Linux format, but not one an
-/// Ubuntu system installs. Generic archives need a Linux marker in the
-/// filename, exactly like generic archives need a macOS marker on a Mac.
+/// Which formats qualify, and in which order, depends on the system: its own
+/// packages usually come first, and packages of another family of
+/// distributions are left out (`LinuxSystem::format_rank`). The format the
+/// program is installed in already wins over all of that, because an update
+/// in another format would be a second install. Generic archives need a Linux
+/// marker in the filename, exactly like generic archives need a macOS marker
+/// on a Mac.
 ///
 /// Unlike macOS there is no universal binary and no Rosetta: an asset marked
-/// for the other CPU is never usable, so it is rejected outright, and an
-/// unmarked asset ranks below one that names the native architecture.
-fn find_linux_asset_for_arch<'a>(
+/// for the other CPU is never usable, so it is rejected outright.
+fn find_linux_asset<'a>(
     assets: impl IntoIterator<Item = &'a ReleaseAsset>,
     target_arch: CpuArch,
+    system: &LinuxSystem,
+    installed: Option<PackageFormat>,
 ) -> Option<&'a ReleaseAsset> {
     let assets: Vec<&ReleaseAsset> = assets.into_iter().collect();
     log::debug!("Finding Linux asset from {} candidates", assets.len());
-    let extensions = [".deb", ".appimage", ".tar.gz", ".zip"];
-    // "linux32" is deliberately not a valid marker: it names a 32-bit x86
-    // build, which no supported target can run — it is rejected through
-    // UNSUPPORTED_CPU_MARKERS instead.
-    let linux_markers = ["linux", "linux64", "ubuntu", "debian"];
-    let other_os_markers = [
-        "windows", "win", "win32", "win64", "mac", "macos", "macosx", "darwin", "osx", "android",
-        "freebsd", "openbsd", "netbsd", "solaris", "ios", "tvos",
-    ];
-    // The first index that is a generic archive rather than a Linux-specific
-    // package format, mirroring the macOS picker.
-    const FIRST_GENERIC_ARCHIVE_RANK: usize = 2;
 
     let selected = assets
         .into_iter()
         .filter_map(|asset| {
-            let name = asset.name.to_ascii_lowercase();
-            let package_rank = package_format_rank(&name, &extensions)?;
-
-            if other_os_markers
-                .iter()
-                .any(|marker| has_name_marker(&name, marker))
-            {
-                return None;
-            }
-
-            let has_linux_marker = linux_markers
-                .iter()
-                .any(|marker| has_name_marker(&name, marker));
-            let generic_archive =
-                (FIRST_GENERIC_ARCHIVE_RANK..extensions.len()).contains(&package_rank);
-            if generic_archive && !has_linux_marker {
-                return None;
-            }
-
-            let arm64 = ["arm64", "aarch64"]
-                .iter()
-                .any(|marker| has_name_marker(&name, marker));
-            // "intel" is left out on purpose: unlike macOS naming, Linux asset
-            // names rarely use it for the CPU (an "intel" variant is more
-            // often about GPUs or MKL builds). "linux64" counts: by the same
-            // convention that makes linux32 mean 32-bit x86, it means x86_64 —
-            // and the boundary check keeps the bare "x64" marker from matching
-            // inside it, so it needs its own entry.
-            let x86_64 = ["x86_64", "x86-64", "amd64", "x64", "linux64"]
-                .iter()
-                .any(|marker| has_name_marker(&name, marker));
-            let unsupported_cpu = UNSUPPORTED_CPU_MARKERS
-                .iter()
-                .any(|marker| has_name_marker(&name, marker));
-
-            let foreign_arch = match target_arch {
-                CpuArch::Arm64 => x86_64 && !arm64,
-                CpuArch::X86_64 => arm64 && !x86_64,
-            };
-            if unsupported_cpu || foreign_arch {
-                return None;
-            }
-
-            let native_arch = match target_arch {
-                CpuArch::Arm64 => arm64,
-                CpuArch::X86_64 => x86_64,
-            };
-            let architecture_rank = if native_arch { 0 } else { 1 };
-
-            Some((asset, (architecture_rank, package_rank)))
+            let rank = rank_linux_asset(&asset.name, target_arch, system, installed)?;
+            Some((asset, rank))
         })
         .min_by(|(asset_a, rank_a), (asset_b, rank_b)| {
             rank_a
@@ -1256,6 +1224,114 @@ fn find_linux_asset_for_arch<'a>(
             None
         }
     }
+}
+
+/// How suitable a Linux asset is. Fields compare in order, smaller is better.
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct LinuxAssetRank {
+    /// A release that ships a program besides its font is tracked for the
+    /// program.
+    is_font: bool,
+    /// Built for a later release of the distribution, so it won't install.
+    needs_later_release: bool,
+    /// Not in the format the program is installed in.
+    changes_format: bool,
+    /// Probably for the other CPU: a name without one usually means x86_64.
+    doubtful_arch: bool,
+    /// Built for another distribution, so it may not install.
+    foreign_build: bool,
+    format: usize,
+    fit: BuildFit,
+    /// The name leaves the CPU open, next to one that says it.
+    unnamed_arch: bool,
+    /// Of several programs the first by name is taken, as on macOS.
+    program: Option<String>,
+    /// Variants of a build have something added to the plain name:
+    /// `bat-musl_0.24_amd64.deb` next to `bat_0.24_amd64.deb`.
+    name_length: usize,
+}
+
+fn rank_linux_asset(
+    name: &str,
+    target_arch: CpuArch,
+    system: &LinuxSystem,
+    installed: Option<PackageFormat>,
+) -> Option<LinuxAssetRank> {
+    // "linux32" is deliberately not a valid marker: it names a 32-bit x86
+    // build, which no supported target can run — it is rejected through
+    // UNSUPPORTED_CPU_MARKERS instead.
+    const LINUX_MARKERS: &[&str] = &["linux", "linux64", "ubuntu", "debian"];
+    const OTHER_OS_MARKERS: &[&str] = &[
+        "windows", "win", "win32", "win64", "mac", "macos", "macosx", "darwin", "osx", "android",
+        "freebsd", "openbsd", "netbsd", "solaris", "ios", "tvos",
+    ];
+    // Packages that come with a program's but don't contain it.
+    const COMPANION_MARKERS: &[&str] = &["debuginfo", "debugsource", "dbgsym", "dbg"];
+    const SOURCE_PACKAGES: &[&str] = &[".src.rpm", ".nosrc.rpm"];
+
+    let name = name.to_ascii_lowercase();
+    let has_marker = |markers: &[&str]| markers.iter().any(|marker| has_name_marker(&name, marker));
+
+    let format = PackageFormat::from_file_name(&name);
+    let format_rank = match format {
+        Some(format) => system.format_rank(format)?,
+        None => package_format_rank(&name, &[])?,
+    };
+    if has_marker(OTHER_OS_MARKERS)
+        || has_marker(UNSUPPORTED_CPU_MARKERS)
+        || has_marker(COMPANION_MARKERS)
+        || SOURCE_PACKAGES.iter().any(|suffix| name.ends_with(suffix))
+    {
+        return None;
+    }
+    if format == Some(PackageFormat::Archive)
+        && !has_marker(LINUX_MARKERS)
+        && !names_distribution(&name)
+    {
+        return None;
+    }
+
+    let arm64 = has_marker(&["arm64", "aarch64", "armv8"]);
+    // "intel" is left out on purpose: unlike macOS naming, Linux asset
+    // names rarely use it for the CPU (an "intel" variant is more
+    // often about GPUs or MKL builds). "linux64" counts: by the same
+    // convention that makes linux32 mean 32-bit x86, it means x86_64 —
+    // and the boundary check keeps the bare "x64" marker from matching
+    // inside it, so it needs its own entry.
+    let x86_64 = has_marker(&["x86_64", "x86-64", "amd64", "x64", "linux64"]);
+    let (native_arch, foreign_arch) = match target_arch {
+        CpuArch::Arm64 => (arm64, x86_64),
+        CpuArch::X86_64 => (x86_64, arm64),
+    };
+    // 32-bit names from Go's build tools. They are not among the unsupported
+    // markers because "arm" means Apple silicon on macOS and "386" may be part
+    // of a version.
+    let unsupported_arch = has_marker(&["386", "arm"]);
+    if (foreign_arch || unsupported_arch) && !native_arch {
+        return None;
+    }
+    // Debian, rpm and pacman have a name each for "runs on any CPU".
+    let any_arch = has_marker(&["all", "noarch", "any"]);
+
+    let fit = system.build_fit(&name);
+    // These name the distribution they were built on rather than one they
+    // need, so it only counts among several of them.
+    let runs_anywhere = matches!(
+        format,
+        Some(PackageFormat::AppImage | PackageFormat::Flatpak) | None
+    );
+    Some(LinuxAssetRank {
+        is_font: format.is_none(),
+        needs_later_release: !runs_anywhere && fit == BuildFit::LaterRelease,
+        changes_format: installed.is_some() && format != installed,
+        doubtful_arch: matches!(target_arch, CpuArch::Arm64) && !native_arch && !any_arch,
+        foreign_build: !runs_anywhere && fit == BuildFit::Foreign,
+        format: format_rank,
+        fit,
+        unnamed_arch: !native_arch,
+        program: program_name(&name),
+        name_length: name.len(),
+    })
 }
 
 /// Where a lowercased asset name ranks among a picker's package formats, or
@@ -1336,6 +1412,7 @@ fn looks_like_forgejo_host(host: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::linux_system::fixtures;
 
     fn asset(name: &str) -> ReleaseAsset {
         ReleaseAsset {
@@ -1343,6 +1420,27 @@ mod tests {
             browser_download_url: "url".to_string(),
             size: 100,
         }
+    }
+
+    /// The Linux picker on Ubuntu, for tests in which the distribution makes
+    /// no difference.
+    fn find_linux_asset_for_arch<'a>(
+        assets: impl IntoIterator<Item = &'a ReleaseAsset>,
+        target_arch: CpuArch,
+    ) -> Option<&'a ReleaseAsset> {
+        let ubuntu = fixtures::system(fixtures::UBUNTU);
+        find_linux_asset(assets, target_arch, &ubuntu, None)
+    }
+
+    /// What an x86_64 system takes from a release with these files.
+    fn pick_on<'a>(
+        system: &LinuxSystem,
+        names: &[&'a str],
+        installed: Option<PackageFormat>,
+    ) -> Option<&'a str> {
+        let assets: Vec<_> = names.iter().map(|name| asset(name)).collect();
+        let picked = find_linux_asset(&assets, CpuArch::X86_64, system, installed)?;
+        names.iter().copied().find(|name| *name == picked.name)
     }
 
     /// An asset name the picker accepts on the platform these tests run on,
@@ -1778,7 +1876,7 @@ mod tests {
         }"#;
 
         let release: ForgeRelease = serde_json::from_str(payload).unwrap();
-        let release = release.build_release(None).unwrap();
+        let release = release.build_release(None, None).unwrap();
         assert_eq!(release.version, "2.1.0");
         assert_eq!(release.file_name, compatible_asset_name("App"));
         assert_eq!(release.file_size, Some(4096));
@@ -1960,7 +2058,7 @@ mod tests {
             Some("key123".to_string()),
         ));
         let release = adapter
-            .get_latest_release(&format!("{}/owner/repo", address), None)
+            .get_latest_release(&format!("{}/owner/repo", address), None, None)
             .await
             .unwrap();
 
@@ -2001,7 +2099,7 @@ mod tests {
 
         let adapter = ForgejoAdapter::new(ForgeCredentials::default());
         let release = adapter
-            .get_latest_release(&format!("{}/owner/repo", address), None)
+            .get_latest_release(&format!("{}/owner/repo", address), None, None)
             .await
             .unwrap();
 
@@ -2028,7 +2126,7 @@ mod tests {
 
         let adapter = ForgejoAdapter::new(ForgeCredentials::default());
         let error = adapter
-            .get_latest_release(&format!("{}/owner/repo", address), None)
+            .get_latest_release(&format!("{}/owner/repo", address), None, None)
             .await
             .unwrap_err()
             .to_string();
@@ -2048,7 +2146,7 @@ mod tests {
             Some("wrong".to_string()),
         ));
         let error = adapter
-            .get_latest_release(&format!("{}/owner/repo", address), None)
+            .get_latest_release(&format!("{}/owner/repo", address), None, None)
             .await
             .unwrap_err()
             .to_string();
@@ -2126,12 +2224,12 @@ mod tests {
     #[test]
     fn test_asset_selection_wrapper_dispatches_to_build_target() {
         // Assets for both platforms and both CPUs, so the wrapper has a valid
-        // pick wherever this test runs.
+        // pick wherever this test runs. Every Linux system takes an AppImage.
         let assets = vec![
             asset("tool-macos-x86_64.dmg"),
             asset("tool-macos-arm64.dmg"),
-            asset("tool-linux-x86_64.deb"),
-            asset("tool-linux-arm64.deb"),
+            asset("tool-linux-x86_64.AppImage"),
+            asset("tool-linux-arm64.AppImage"),
         ];
 
         let expected = if cfg!(target_os = "macos") {
@@ -2139,7 +2237,7 @@ mod tests {
         } else {
             find_linux_asset_for_arch(&assets, target_cpu_arch()).unwrap()
         };
-        let selected = find_compatible_asset(&assets, None).unwrap();
+        let selected = find_compatible_asset(&assets, None, None).unwrap();
         assert_eq!(selected.name, expected.name);
     }
 
@@ -2252,6 +2350,238 @@ mod tests {
         }
     }
 
+    /// The names of a real release that ships almost every format.
+    const EVERY_FORMAT: [&str; 11] = [
+        "rustdesk-1.3.8-0-x86_64.pkg.tar.zst",
+        "rustdesk-1.3.8-0.aarch64-suse.rpm",
+        "rustdesk-1.3.8-0.aarch64.rpm",
+        "rustdesk-1.3.8-0.x86_64-suse.rpm",
+        "rustdesk-1.3.8-0.x86_64.rpm",
+        "rustdesk-1.3.8-aarch64.deb",
+        "rustdesk-1.3.8-x86_64.AppImage",
+        "rustdesk-1.3.8-x86_64.deb",
+        "rustdesk-1.3.8-x86_64.dmg",
+        "rustdesk-1.3.8-x86_64.exe",
+        "rustdesk-1.3.8-x86_64.flatpak",
+    ];
+
+    #[test]
+    fn every_linux_system_gets_the_format_it_installs() {
+        for (system, expected) in [
+            (
+                fixtures::system(fixtures::UBUNTU),
+                "rustdesk-1.3.8-x86_64.deb",
+            ),
+            (
+                fixtures::system(fixtures::FEDORA),
+                "rustdesk-1.3.8-0.x86_64.rpm",
+            ),
+            (
+                fixtures::system(fixtures::TUMBLEWEED),
+                "rustdesk-1.3.8-0.x86_64-suse.rpm",
+            ),
+            (
+                fixtures::system(fixtures::ARCH),
+                "rustdesk-1.3.8-0-x86_64.pkg.tar.zst",
+            ),
+            (fixtures::silverblue(), "rustdesk-1.3.8-x86_64.flatpak"),
+            (
+                fixtures::system(fixtures::STEAMOS),
+                "rustdesk-1.3.8-x86_64.flatpak",
+            ),
+            (
+                fixtures::system("ID=nixos\n"),
+                "rustdesk-1.3.8-x86_64.AppImage",
+            ),
+        ] {
+            assert_eq!(pick_on(&system, &EVERY_FORMAT, None), Some(expected));
+        }
+    }
+
+    #[test]
+    fn an_update_stays_with_the_installed_format() {
+        let fedora = fixtures::system(fixtures::FEDORA);
+        for (installed, expected) in [
+            (PackageFormat::Flatpak, "rustdesk-1.3.8-x86_64.flatpak"),
+            (PackageFormat::AppImage, "rustdesk-1.3.8-x86_64.AppImage"),
+            (PackageFormat::Rpm, "rustdesk-1.3.8-0.x86_64.rpm"),
+        ] {
+            assert_eq!(
+                pick_on(&fedora, &EVERY_FORMAT, Some(installed)),
+                Some(expected)
+            );
+        }
+        // Without that format the release is still an update.
+        assert_eq!(
+            pick_on(
+                &fedora,
+                &["tool-1.0-1.x86_64.rpm"],
+                Some(PackageFormat::Flatpak)
+            ),
+            Some("tool-1.0-1.x86_64.rpm")
+        );
+    }
+
+    #[test]
+    fn a_package_of_another_family_is_never_picked() {
+        let names = ["tool_1.0_amd64.deb", "tool-1.0-1-x86_64.pkg.tar.zst"];
+        assert_eq!(
+            pick_on(&fixtures::system(fixtures::FEDORA), &names, None),
+            None
+        );
+        // Nor is one that a read-only system cannot install.
+        assert_eq!(
+            pick_on(
+                &fixtures::system(fixtures::STEAMOS),
+                &["tool-1.0-1-x86_64.pkg.tar.zst", "tool-1.0-linux.tar.xz"],
+                None
+            ),
+            Some("tool-1.0-linux.tar.xz")
+        );
+    }
+
+    #[test]
+    fn a_build_for_this_distribution_wins_over_one_for_another() {
+        let names = [
+            "wezterm-1.0-1.centos9.x86_64.rpm",
+            "wezterm-1.0-1.fedora41.x86_64.rpm",
+            "wezterm-1.0-1.fedora45.x86_64.rpm",
+            "wezterm-1.0-1.opensuse_leap.x86_64.rpm",
+            "wezterm-1.0-1.opensuse_tumbleweed.x86_64.rpm",
+            "wezterm-1.0.Debian12.deb",
+            "wezterm-1.0.Ubuntu20.04.AppImage",
+            "wezterm-1.0.Ubuntu22.04.arm64.deb",
+            "wezterm-1.0.Ubuntu22.04.deb",
+            "wezterm-1.0.Ubuntu26.04.deb",
+        ];
+        for (os_release, expected) in [
+            (fixtures::UBUNTU, "wezterm-1.0.Ubuntu22.04.deb"),
+            (fixtures::DEBIAN, "wezterm-1.0.Debian12.deb"),
+            (fixtures::FEDORA, "wezterm-1.0-1.fedora45.x86_64.rpm"),
+            (
+                fixtures::TUMBLEWEED,
+                "wezterm-1.0-1.opensuse_tumbleweed.x86_64.rpm",
+            ),
+        ] {
+            assert_eq!(
+                pick_on(&fixtures::system(os_release), &names, None),
+                Some(expected)
+            );
+        }
+        // A package made for another distribution may not even install, so a
+        // format that runs anywhere is the better choice.
+        assert_eq!(
+            pick_on(
+                &fixtures::system(fixtures::TUMBLEWEED),
+                &["tool-1.fc45.x86_64.rpm", "tool-x86_64.AppImage"],
+                None
+            ),
+            Some("tool-x86_64.AppImage")
+        );
+        // An archive is not: Fedora installs RHEL's packages too.
+        assert_eq!(
+            pick_on(
+                &fixtures::system(fixtures::FEDORA),
+                &["tool-1.el9.x86_64.rpm", "tool-linux-x86_64.tar.gz"],
+                None
+            ),
+            Some("tool-1.el9.x86_64.rpm")
+        );
+    }
+
+    #[test]
+    fn a_build_for_a_later_release_is_the_last_resort() {
+        let ubuntu = fixtures::system(fixtures::UBUNTU);
+        let names = [
+            "tool_1.0_ubuntu26.04_amd64.deb",
+            "tool-1.0-linux-x86_64.tar.gz",
+        ];
+        // Even for a program installed as a deb: this one cannot replace it.
+        for installed in [None, Some(PackageFormat::Deb)] {
+            assert_eq!(pick_on(&ubuntu, &names, installed), Some(names[1]));
+        }
+        assert_eq!(pick_on(&ubuntu, &names[..1], None), Some(names[0]));
+    }
+
+    #[test]
+    fn the_distribution_in_an_appimages_name_only_decides_between_appimages() {
+        let names = [
+            "tool-ubuntu22.04-x86_64.AppImage",
+            "tool-ubuntu24.04-x86_64.AppImage",
+            "tool-ubuntu26.04-x86_64.AppImage",
+            "tool-1.0-linux-x86_64.tar.gz",
+        ];
+        for (os_release, expected) in [
+            (fixtures::UBUNTU, names[1]),
+            (fixtures::FEDORA, names[0]),
+            (fixtures::ARCH, names[0]),
+        ] {
+            let system = fixtures::system(os_release);
+            assert_eq!(
+                pick_on(&system, &names, None),
+                Some(expected),
+                "{os_release}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_plain_build_wins_over_its_variants() {
+        let ubuntu = fixtures::system(fixtures::UBUNTU);
+        for names in [
+            ["bat-musl_0.26.1_amd64.deb", "bat_0.26.1_amd64.deb"],
+            ["tool-linux-x86_64-v3.tar.gz", "tool-linux-x86_64.tar.gz"],
+            ["tool-1.0-debug.flatpak", "tool-1.0.flatpak"],
+            // A shorter name of another program counts for nothing.
+            ["seance.AppImage", "planchette.AppImage"],
+        ] {
+            assert_eq!(pick_on(&ubuntu, &names, None), Some(names[1]));
+        }
+    }
+
+    #[test]
+    fn packages_without_the_program_are_never_picked() {
+        let fedora = fixtures::system(fixtures::FEDORA);
+        for name in [
+            "tool-1.0-1.src.rpm",
+            "tool-debuginfo-1.0-1.x86_64.rpm",
+            "tool-debugsource-1.0-1.x86_64.rpm",
+        ] {
+            assert_eq!(pick_on(&fedora, &[name], None), None, "{name}");
+        }
+        let names = ["tool-dbgsym_1.0_amd64.deb", "tool_1.0_amd64.deb"];
+        assert_eq!(
+            pick_on(&fixtures::system(fixtures::UBUNTU), &names, None),
+            Some("tool_1.0_amd64.deb")
+        );
+    }
+
+    #[test]
+    fn a_name_without_a_cpu_is_trusted_only_where_it_is_likely() {
+        // Flatpaks are often named without one.
+        let assets = vec![
+            asset("tool-1.0-linux.flatpak"),
+            asset("tool-1.0-x86_64.AppImage"),
+            asset("tool-1.0-aarch64.AppImage"),
+        ];
+        let silverblue = fixtures::silverblue();
+        for (target_arch, expected) in [
+            (CpuArch::X86_64, "tool-1.0-linux.flatpak"),
+            (CpuArch::Arm64, "tool-1.0-aarch64.AppImage"),
+        ] {
+            let selected = find_linux_asset(&assets, target_arch, &silverblue, None).unwrap();
+            assert_eq!(selected.name, expected);
+        }
+        // "all" says that it runs on any CPU.
+        let assets = vec![asset("tool_1.0_all.deb"), asset("tool-arm64.AppImage")];
+        assert_eq!(
+            find_linux_asset_for_arch(&assets, CpuArch::Arm64)
+                .unwrap()
+                .name,
+            "tool_1.0_all.deb"
+        );
+    }
+
     #[test]
     fn test_linux_prefers_deb_then_appimage_then_marked_archives() {
         let assets = vec![
@@ -2303,13 +2633,20 @@ mod tests {
         let assets = vec![asset("tool-x86_64.tar.gz"), asset("tool-x86_64.zip")];
         assert!(find_linux_asset_for_arch(&assets, CpuArch::X86_64).is_none());
 
-        let assets = vec![asset("tool-linux-x86_64.tar.gz")];
-        assert_eq!(
-            find_linux_asset_for_arch(&assets, CpuArch::X86_64)
-                .unwrap()
-                .name,
-            "tool-linux-x86_64.tar.gz"
-        );
+        for name in [
+            "tool-linux-x86_64.tar.gz",
+            "tool-linux-x86_64.tar.xz",
+            "tool-linux-x86_64.tar.zst",
+            "tool-x86_64-ubuntu22.04.tgz",
+        ] {
+            let assets = vec![asset(name)];
+            assert_eq!(
+                find_linux_asset_for_arch(&assets, CpuArch::X86_64)
+                    .unwrap()
+                    .name,
+                name
+            );
+        }
 
         let assets = vec![asset("tool.deb"), asset("tool.AppImage")];
         assert_eq!(
@@ -2337,6 +2674,29 @@ mod tests {
         assert!(find_linux_asset_for_arch(&assets, CpuArch::X86_64).is_none());
         let assets = vec![asset("tool-linux-x86_64.AppImage")];
         assert!(find_linux_asset_for_arch(&assets, CpuArch::Arm64).is_none());
+    }
+
+    #[test]
+    fn a_32_bit_name_counts_only_without_the_native_one() {
+        // A cross compiler that runs on x86_64, and a version number.
+        for name in [
+            "gcc-arm-none-eabi-15-linux-x86_64.tar.xz",
+            "tool-1.386-1.x86_64.AppImage",
+        ] {
+            let assets = vec![asset(name)];
+            assert!(find_linux_asset_for_arch(&assets, CpuArch::X86_64).is_some());
+            assert!(find_linux_asset_for_arch(&assets, CpuArch::Arm64).is_none());
+        }
+        // On a Mac, "arm" is Apple silicon.
+        let mac_assets = vec![asset("tool-macos-arm.dmg")];
+        assert!(find_macos_asset_for_arch(&mac_assets, CpuArch::Arm64).is_some());
+    }
+
+    #[test]
+    fn armv8_is_the_64_bit_arm() {
+        let assets = vec![asset("tool-linux-armv8.deb")];
+        assert!(find_linux_asset_for_arch(&assets, CpuArch::Arm64).is_some());
+        assert!(find_linux_asset_for_arch(&assets, CpuArch::X86_64).is_none());
     }
 
     #[test]
@@ -2385,6 +2745,12 @@ mod tests {
             "tool_1.0_mips64el.deb",
             "tool_1.0_loong64.deb",
             "tool_1.0_sparc64.deb",
+            // Go's names, and the machine names uname prints.
+            "tool_1.0_linux_386.deb",
+            "tool_1.0_linux_arm.tar.gz",
+            "tool_1.0_linux_armv6l.tar.gz",
+            "tool_1.0_linux_mips64le.tar.gz",
+            "tool-1.0-armv7l.AppImage",
         ] {
             let assets = vec![asset(name)];
             for target_arch in [CpuArch::Arm64, CpuArch::X86_64] {
@@ -2399,9 +2765,11 @@ mod tests {
     /// Obtainintosh tracks itself, so its own release has to be readable by
     /// every build it ships. These are the exact file names the release
     /// workflow produces (Tauri's `<Product>_<version>_<arch>` naming for the
-    /// Linux bundles, tauri-action's for the macOS ones) — if a bundle target
-    /// or naming convention changes, the app stops seeing its own updates,
-    /// which is precisely the failure nobody notices until a release is out.
+    /// .deb and the AppImage, scripts/build-rpm.sh's and build-flatpak.sh's for
+    /// the other Linux packages, tauri-action's for the macOS ones) — if a
+    /// bundle target or naming convention changes, the app stops seeing its own
+    /// updates, which is precisely the failure nobody notices until a release
+    /// is out.
     #[test]
     fn test_obtainintoshs_own_release_assets_are_readable_on_every_shipped_build() {
         let assets = vec![
@@ -2409,15 +2777,37 @@ mod tests {
             asset("Obtainintosh_1.6.0_x64.dmg"),
             asset("Obtainintosh_1.6.0_amd64.deb"),
             asset("Obtainintosh_1.6.0_amd64.AppImage"),
+            asset("Obtainintosh-1.6.0-linux.flatpak"),
+            asset("Obtainintosh-1.6.0-linux.flatpak.sha256"),
+            asset("obtainintosh-1.6.0-1.x86_64.rpm"),
         ];
 
-        // The Linux builds are x86_64-only, and the .deb is preferred there.
-        assert_eq!(
-            find_linux_asset_for_arch(&assets, CpuArch::X86_64)
-                .unwrap()
-                .name,
-            "Obtainintosh_1.6.0_amd64.deb"
-        );
+        // The Linux builds are x86_64-only. Each kind of install is updated
+        // in kind, and a new one gets the system's own packages.
+        for (os_release, installed, expected) in [
+            (fixtures::UBUNTU, None, "Obtainintosh_1.6.0_amd64.deb"),
+            (fixtures::FEDORA, None, "obtainintosh-1.6.0-1.x86_64.rpm"),
+            (
+                fixtures::TUMBLEWEED,
+                None,
+                "obtainintosh-1.6.0-1.x86_64.rpm",
+            ),
+            (fixtures::ARCH, None, "Obtainintosh_1.6.0_amd64.AppImage"),
+            (
+                fixtures::FEDORA,
+                Some(PackageFormat::Flatpak),
+                "Obtainintosh-1.6.0-linux.flatpak",
+            ),
+            (
+                fixtures::UBUNTU,
+                Some(PackageFormat::AppImage),
+                "Obtainintosh_1.6.0_amd64.AppImage",
+            ),
+        ] {
+            let system = fixtures::system(os_release);
+            let selected = find_linux_asset(&assets, CpuArch::X86_64, &system, installed).unwrap();
+            assert_eq!(selected.name, expected);
+        }
         // Each Mac gets its own architecture's disk image, and never a Linux
         // package — the extension gate keeps .deb/.AppImage out entirely.
         assert_eq!(
@@ -2516,7 +2906,7 @@ mod tests {
         // The newer prerelease is skipped: the repository publishes stable
         // releases, so the user is tracking the stable channel.
         assert_eq!(selected.tag_name, "v1.9.0");
-        assert_eq!(selected.build_release(None).unwrap().version, "1.9.0");
+        assert_eq!(selected.build_release(None, None).unwrap().version, "1.9.0");
     }
 
     #[test]
@@ -2745,9 +3135,9 @@ mod tests {
             asset(&compatible_asset_name("seance-sync")),
         ];
 
-        let unfiltered = find_compatible_asset(&assets, None).unwrap();
-        let seance = find_compatible_asset(&assets, Some(&program_filter("Seance"))).unwrap();
-        let missing = find_compatible_asset(&assets, Some(&program_filter("poltergeist")));
+        let unfiltered = find_compatible_asset(&assets, None, None).unwrap();
+        let seance = find_compatible_asset(&assets, Some(&program_filter("Seance")), None).unwrap();
+        let missing = find_compatible_asset(&assets, Some(&program_filter("poltergeist")), None);
 
         assert_eq!(unfiltered.name, compatible_asset_name("planchette"));
         assert_eq!(seance.name, compatible_asset_name("seance"));
@@ -2794,7 +3184,7 @@ mod tests {
         let selected = select_recent_release(&releases, true, Some(&seance)).unwrap();
 
         assert_eq!(selected.tag_name, "v1.9.0");
-        let built = selected.build_release(Some(&seance)).unwrap();
+        let built = selected.build_release(Some(&seance), None).unwrap();
         assert_eq!(built.file_name, compatible_asset_name("seance"));
     }
 
@@ -2866,7 +3256,7 @@ mod tests {
 
         let programs = adapter.get_release_programs(&url).await.unwrap();
         let seance = adapter
-            .get_latest_release(&url, Some(&program_filter("seance")))
+            .get_latest_release(&url, Some(&program_filter("seance")), None)
             .await
             .unwrap();
 
@@ -2901,6 +3291,7 @@ mod tests {
             .get_latest_release(
                 &format!("{}/owner/repo", address),
                 Some(&program_filter("seance")),
+                None,
             )
             .await
             .unwrap();
@@ -2956,7 +3347,7 @@ mod tests {
             Some("key123".to_string()),
         ));
         let release = adapter
-            .get_latest_release(&format!("{}/owner/repo", address), None)
+            .get_latest_release(&format!("{}/owner/repo", address), None, None)
             .await
             .unwrap();
 
@@ -3021,7 +3412,7 @@ mod tests {
         .await;
 
         let release = ForgejoAdapter::new(ForgeCredentials::default())
-            .get_latest_release(&format!("{}/owner/repo", address), None)
+            .get_latest_release(&format!("{}/owner/repo", address), None, None)
             .await
             .unwrap();
 
@@ -3058,7 +3449,7 @@ mod tests {
             Some("alice".to_string()),
             Some("key123".to_string()),
         ))
-        .get_latest_release(&format!("{}/owner/repo", address), None)
+        .get_latest_release(&format!("{}/owner/repo", address), None, None)
         .await
         .unwrap();
 
@@ -3079,7 +3470,7 @@ mod tests {
         .await;
 
         let release = ForgejoAdapter::new(ForgeCredentials::default())
-            .get_latest_release(&format!("{}/owner/repo", address), None)
+            .get_latest_release(&format!("{}/owner/repo", address), None, None)
             .await
             .unwrap();
 
@@ -3101,7 +3492,7 @@ mod tests {
         .await;
 
         let error = ForgejoAdapter::new(ForgeCredentials::default())
-            .get_latest_release(&format!("{}/owner/repo", address), None)
+            .get_latest_release(&format!("{}/owner/repo", address), None, None)
             .await
             .unwrap_err()
             .to_string();
@@ -3125,7 +3516,7 @@ mod tests {
         .await;
 
         let error = ForgejoAdapter::new(ForgeCredentials::default())
-            .get_latest_release(&format!("{}/owner/repo", address), None)
+            .get_latest_release(&format!("{}/owner/repo", address), None, None)
             .await
             .unwrap_err()
             .to_string();

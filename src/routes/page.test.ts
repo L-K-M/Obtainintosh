@@ -1,6 +1,8 @@
 import { fireEvent, render, waitFor } from '@testing-library/svelte';
 import { beforeEach, expect, it, vi } from 'vitest';
 import Page from './+page.svelte';
+import type { App, InstallGuide } from '$lib/types';
+import { notifications } from '$lib/util/notifications';
 import { windowFocused } from '$lib/util/windowState';
 
 const native = vi.hoisted(() => {
@@ -13,6 +15,9 @@ const native = vi.hoisted(() => {
         listeners,
         listen,
         active: true,
+        // What a command answers, for the tests that need more than the defaults.
+        answers: {} as Record<string, unknown>,
+        invoke: vi.fn(),
         startDragging: vi.fn(async () => {
             // Linux's move grab takes keyboard focus, not active decorations.
             listeners.get('tauri://blur')?.({ payload: false });
@@ -35,12 +40,38 @@ vi.mock('@tauri-apps/api/window', async (importOriginal) => ({
 
 vi.mock('@tauri-apps/api/event', () => ({ listen: native.listen }));
 vi.mock('@tauri-apps/api/core', () => ({
-    invoke: vi.fn(async (command: string) => {
+    invoke: native.invoke.mockImplementation(async (command: string) => {
+        if (command in native.answers) return native.answers[command];
         if (command === 'is_window_active') return native.active;
         if (command === 'get_all_apps' || command === 'check_for_updates') return [];
         return null;
     })
 }));
+
+const APP: App = {
+    id: 'my-app',
+    name: 'My App',
+    source_type: 'forgejo',
+    source_url: 'https://git.example.org/anna/my-app',
+    asset_filter: null,
+    current_version: '1.1.0',
+    latest_version: '1.2.0',
+    install_path: 'rpm:my-app',
+    downloaded: null,
+    last_checked: '2026-12-27T10:00:00Z',
+    last_check_attempt: null,
+    username: null,
+    access_token: null
+};
+
+const GUIDE: InstallGuide = {
+    fileName: 'my-app-1.2.0-1.x86_64.rpm',
+    format: 'rpm',
+    command: 'sudo dnf install ./my-app-1.2.0-1.x86_64.rpm',
+    needsRestart: false,
+    needsFlatpak: false,
+    otherFormat: null
+};
 
 beforeEach(() => {
     // svelteTesting() must clean up even with Vitest globals disabled.
@@ -49,6 +80,9 @@ beforeEach(() => {
 
     native.startDragging.mockClear();
     native.active = true;
+    native.answers = {};
+    native.invoke.mockClear();
+    notifications.clear();
     windowFocused.set(true);
 });
 
@@ -82,4 +116,70 @@ it('reads the initial inactive state without waiting for a focus event', async (
     const { container } = render(Page);
 
     await waitFor(() => expect(container.querySelector('.window-unfocused')).not.toBeNull());
+});
+
+it('explains how to install a finished download', async () => {
+    native.answers = {
+        get_all_apps: [APP],
+        download_and_install: { message: 'Downloaded My App.', guide: GUIDE }
+    };
+    const { findByRole, getByRole } = render(Page);
+
+    await fireEvent.click(await findByRole('button', { name: 'Update' }));
+
+    await waitFor(() => expect(getByRole('dialog').textContent).toContain(GUIDE.command));
+    // The dialog replaces the message.
+    expect(document.body.textContent).not.toContain('Downloaded My App.');
+});
+
+it('reports a finished download that needs no explanation', async () => {
+    native.answers = {
+        get_all_apps: [APP],
+        download_and_install: { message: 'Opened My App.', guide: null }
+    };
+    const { findByRole, findByText, queryByRole } = render(Page);
+
+    await fireEvent.click(await findByRole('button', { name: 'Update' }));
+
+    expect(await findByText('Opened My App.')).toBeTruthy();
+    expect(queryByRole('dialog')).toBeNull();
+});
+
+it('explains an earlier download again, or shows its file', async () => {
+    native.answers = {
+        get_all_apps: [{ ...APP, downloaded: { version: '1.2.0', path: '/tmp/my-app.rpm' } }],
+        get_install_guide: GUIDE,
+        reveal_downloaded_file: 'Showing the file.'
+    };
+    const { findByRole, getByRole, getByText, queryByRole } = render(Page);
+    const folderButton = await findByRole('button', { name: 'Continue with downloaded file' });
+
+    await fireEvent.click(folderButton);
+    await waitFor(() => expect(getByRole('dialog').textContent).toContain(GUIDE.command));
+    expect(native.invoke).not.toHaveBeenCalledWith('reveal_downloaded_file', expect.anything());
+
+    await fireEvent.click(getByText('Done'));
+    await waitFor(() => expect(queryByRole('dialog')).toBeNull());
+
+    native.answers.get_install_guide = null;
+    await fireEvent.click(folderButton);
+    await waitFor(() =>
+        expect(native.invoke).toHaveBeenCalledWith('reveal_downloaded_file', { appId: 'my-app' })
+    );
+    expect(queryByRole('dialog')).toBeNull();
+});
+
+it('tells an installed program without a version from a missing one', async () => {
+    native.answers = {
+        get_all_apps: [
+            { ...APP, id: 'a', name: 'Installed', current_version: null, install_path: '/opt/a.AppImage' },
+            { ...APP, id: 'b', name: 'Missing', current_version: null, install_path: null }
+        ]
+    };
+    const { findByText } = render(Page);
+
+    const status = async (name: string) =>
+        (await findByText(name)).closest('tr')!.querySelector('.col-status')!.textContent!.trim();
+    expect(await status('Installed')).toBe('Version Unknown');
+    expect(await status('Missing')).toBe('Not Installed');
 });

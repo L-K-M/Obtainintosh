@@ -2,8 +2,10 @@ import { invoke } from '@tauri-apps/api/core';
 import type {
     App,
     CheckOutcome,
+    DownloadResult,
     ExportSummary,
     ImportSummary,
+    InstallGuide,
     ReleasePrograms,
     Settings,
     SourceInput,
@@ -36,8 +38,16 @@ export class TauriService {
         return await invoke('check_for_updates', { appId: appId || null });
     }
 
-    static async downloadAndInstall(appId: string): Promise<string> {
+    static async downloadAndInstall(appId: string): Promise<DownloadResult> {
         return await invoke('download_and_install', { appId });
+    }
+
+    /**
+     * How to install the file an earlier download left; null when that is not
+     * the user's to know (macOS) or the file is gone.
+     */
+    static async getInstallGuide(appId: string): Promise<InstallGuide | null> {
+        return await invoke('get_install_guide', { appId });
     }
 
     static async revealDownloadedFile(appId: string): Promise<string> {

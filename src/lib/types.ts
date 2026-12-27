@@ -25,6 +25,31 @@ export interface DownloadedRelease {
   path: string;
 }
 
+/** A format Linux programs are released in. */
+export type PackageFormat = 'deb' | 'rpm' | 'pacman' | 'flatpak' | 'appimage' | 'archive';
+
+/** How to install a downloaded file. Only Linux needs this. */
+export interface InstallGuide {
+  fileName: string;
+  /** null for a font. */
+  format: PackageFormat | null;
+  /** The terminal command that installs the file, or null when it has none. */
+  command: string | null;
+  /** The program appears after a restart. */
+  needsRestart: boolean;
+  /** Flatpak itself is missing. */
+  needsFlatpak: boolean;
+  /** The format the program is installed in, when it is another one. */
+  otherFormat: PackageFormat | null;
+}
+
+/** How a finished download is reported. */
+export interface DownloadResult {
+  message: string;
+  /** Shown instead of the message, when the platform has one. */
+  guide: InstallGuide | null;
+}
+
 export interface App {
   id: string;
   name: string;
@@ -34,6 +59,7 @@ export interface App {
   asset_filter: string | null;
   current_version: string | null;
   latest_version: string | null;
+  /** Set without a current version when the program doesn't say which it is. */
   install_path: string | null;
   last_checked: string | null;
   /** The most recent attempt, successful or not; null before the first check. */

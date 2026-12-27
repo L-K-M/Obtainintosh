@@ -2,8 +2,29 @@
 
 ## Unreleased
 
+- Linux: pick the release file that suits the distribution. Besides `.deb`
+  and AppImage, Obtainintosh now offers `.rpm` packages (Fedora, RHEL,
+  openSUSE), Arch Linux packages, Flatpaks and more kinds of archives. An
+  installed program keeps its format, and a package built for your release of
+  the distribution wins over a general one.
+- Linux: find programs installed as rpm or pacman packages and as Flatpaks,
+  also when the repository spells the name differently ("ManorsAndMenaces"
+  finds `manors-menaces`). An AppImage without a version in its name shows up
+  as "Version Unknown" instead of "Not Installed".
+- Linux: after a download, a dialog shows the command that installs the file
+  on this system and copies it. The folder button opens it again.
+- Ship an `.rpm` for Fedora and openSUSE and a Flatpak for any distribution.
+  To see installed programs, the Flatpak asks for the permission to run the
+  package tools outside its sandbox; the README explains it.
+- Track one program of a release that carries several, chosen under Program
+  in Release.
+- Track fonts, both in releases and as files in a repository that publishes
+  no releases.
+- Export the list of programs to a file and import it on another computer.
+- Say so when a Forgejo repository has its releases turned off.
+- Linux: keep the window's active look while it is dragged.
 - Ship the license notices of the bundled third-party code in every package
-  (macOS app, `.deb`, AppImage, Flatpak) and show them from the About
+  (macOS app, `.deb`, `.rpm`, AppImage, Flatpak) and show them from the About
   dialog's Licenses button. Linux packages also gain AppStream metadata and a
   Debian copyright file.
 

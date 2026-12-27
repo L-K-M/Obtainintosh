@@ -99,7 +99,7 @@
         if (app.current_version) {
             return 2;
         }
-        return 3;
+        return app.install_path ? 3 : 4;
     }
 
     function compareVersionStrings(leftRaw: string, rightRaw: string): number {
