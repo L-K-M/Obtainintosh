@@ -6,19 +6,23 @@ releases are produced by pushing a version tag. Everything works with **no secre
 configured** — code signing and notarization are optional and only kick in when
 the relevant secrets are present.
 
+**Mac jobs.** GitHub has few Mac machines, so the Mac jobs run only for releases and
+when started by hand (`gh workflow run ci.yml --ref <branch>`). On pull requests and
+pushes to `main` they are skipped.
+
 Obtainintosh started as a **Mac OS X** application (an "Obtainium for OS X") and
 now also ships for Linux, so the release matrix covers macOS (`.dmg`) and
 Linux (`.deb`, `.rpm`, `.AppImage` and `.flatpak`). Each platform has backend
 code the other never compiles: AppKit system colors and the `.app` scanner on
 macOS (`objc2-app-kit`), D-Bus reveal on Linux. CI therefore lints and tests on
-both runners to exercise both real targets. What Linux systems install and how
-(`linux_system.rs`, `installer/linux.rs`, `install_guide.rs`) also compiles for
-the tests on macOS.
+both runners to exercise both real targets, on macOS only when started by hand.
+What Linux systems install and how (`linux_system.rs`, `installer/linux.rs`,
+`install_guide.rs`) also compiles for the tests on macOS.
 
 ## Workflows
 | Workflow | Trigger | Purpose |
 | --- | --- | --- |
-| `.github/workflows/ci.yml` | PRs + pushes to `main` | Type-check and build the SvelteKit frontend, then run `cargo fmt`/`clippy`/`test` on macOS and Ubuntu; build the app bundles and check that they carry the license notices. |
+| `.github/workflows/ci.yml` | PRs + pushes to `main` (without the Mac jobs), manual dispatch | Type-check and build the SvelteKit frontend, then run `cargo fmt`/`clippy`/`test` on macOS and Ubuntu; build the app bundles and check that they carry the license notices. |
 | `.github/workflows/release.yml` | Pushing a `v*.*.*` tag, or manual dispatch with a `tag` input | Build the macOS Tauri `.dmg` bundles (Apple Silicon + Intel) and the Linux `.deb`, `.rpm`, `.AppImage` and `.flatpak` packages (x86_64), and attach them to a GitHub Release. |
 
 ## Continuous integration (`ci.yml`)
