@@ -15,14 +15,14 @@ now also ships for Linux, so the release matrix covers macOS (`.dmg`) and
 Linux (`.deb`, `.rpm`, `.AppImage` and `.flatpak`). Each platform has backend
 code the other never compiles: AppKit system colors and the `.app` scanner on
 macOS (`objc2-app-kit`), D-Bus reveal on Linux. CI therefore lints and tests on
-both runners to exercise both real targets. What Linux systems install and how
-(`linux_system.rs`, `installer/linux.rs`, `install_guide.rs`) also compiles for
-the tests on macOS.
+both runners to exercise both real targets, on macOS only when started by hand.
+What Linux systems install and how (`linux_system.rs`, `installer/linux.rs`,
+`install_guide.rs`) also compiles for the tests on macOS.
 
 ## Workflows
 | Workflow | Trigger | Purpose |
 | --- | --- | --- |
-| `.github/workflows/ci.yml` | PRs + pushes to `main` | Type-check and build the SvelteKit frontend, then run `cargo fmt`/`clippy`/`test` on macOS and Ubuntu; build the app bundles and check that they carry the license notices. |
+| `.github/workflows/ci.yml` | PRs + pushes to `main` (without the Mac jobs), manual dispatch | Type-check and build the SvelteKit frontend, then run `cargo fmt`/`clippy`/`test` on macOS and Ubuntu; build the app bundles and check that they carry the license notices. |
 | `.github/workflows/release.yml` | Pushing a `v*.*.*` tag, or manual dispatch with a `tag` input | Build the macOS Tauri `.dmg` bundles (Apple Silicon + Intel) and the Linux `.deb`, `.rpm`, `.AppImage` and `.flatpak` packages (x86_64), and attach them to a GitHub Release. |
 
 ## Continuous integration (`ci.yml`)
