@@ -1,9 +1,9 @@
 import { fireEvent, render, waitFor } from '@testing-library/svelte';
 import { beforeEach, expect, it, vi } from 'vitest';
 import Page from './+page.svelte';
-import type { App, InstallGuide } from '$lib/types';
-import { notifications } from '$lib/util/notifications';
-import { windowFocused } from '$lib/util/windowState';
+import type { App, InstallGuide } from '#lib/types.ts';
+import { notifications } from '#lib/util/notifications.ts';
+import { windowFocused } from '#lib/util/windowState.ts';
 
 const native = vi.hoisted(() => {
     const listeners = new Map<string, (event: { payload: boolean }) => void>();

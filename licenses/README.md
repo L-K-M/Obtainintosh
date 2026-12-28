@@ -11,6 +11,8 @@ except where noted.
 | `fonts/Geneva-9.1-OFL.txt` | SIL OFL 1.1 as above, headed by the copyright from the font's name table ("Copyright Kelsey Higham 2016") | `f6bc9666c787a79415f1d7a803ff3329ab98e5d8b8771d883fbdffb645e6f819` |
 | `npm/tauri-plugin-opener-2.5.5-LICENSE_MIT` | tauri-apps/plugins-workspace `plugins/opener/LICENSE_MIT` at `opener-js-v2.5.5` | `89ff9689dcf9dd53968785d05a26f7898bb169dbfcada8d032b3e68cf0d55607` |
 | `npm/tauri-plugin-opener-2.5.5-LICENSE_APACHE-2.0` | tauri-apps/plugins-workspace `plugins/opener/LICENSE_APACHE-2.0` at `opener-js-v2.5.5` | `0cec06e0e55fbc3dc5cee4fca9b607f66cb8f4e4dbcf3b3c013594dd156732e9` |
+| `js/oxc-project-runtime-LICENSE` | `LICENSE` in the npm package `@oxc-project/runtime` 0.164.0 | `117da2af0d4ce0fe1c8e19b5cff9dcd806adf973d328d27b11d4448c4ff24f76` |
+| `js/babel-runtime-LICENSE` | `LICENSE` in the npm package `@babel/runtime` 8.0.8 | `117da2af0d4ce0fe1c8e19b5cff9dcd806adf973d328d27b11d4448c4ff24f76` |
 | `rust/alloc-no-stdlib-0.2.4-LICENSE` | dropbox/rust-alloc-no-stdlib `LICENSE` at `0.2.4` | `c0c56f26d9c051cac4d200c34c84e7ae9aaa853e01a982a1df08b09931e518ae` |
 | `rust/dlopen2-LICENSE` | OpenByteDev/dlopen2 `LICENSE` (last changed in `d0304f3`, 2022) | `39fa265207450e77c62e90c5594a06c085b655d8374c7ced4bf7894b6bd95dd2` |
 | `rust/objc2-LICENSE-MIT.txt` | madsmtm/objc2 `LICENSE-MIT.txt` (added in `ee9a7ad`, 2026) | `f6a2e783669a0dd7a2c3b8a4f76db40ae49033e66e1bdc30f3aa25fe5577b070` |

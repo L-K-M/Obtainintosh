@@ -1,8 +1,8 @@
 <script lang="ts">
     import {onMount} from 'svelte';
-    import {TauriService} from '$lib/tauri';
-    import type {Settings} from '$lib/types';
-    import {getErrorMessage} from '$lib/util/errors';
+    import {TauriService} from '#lib/tauri.ts';
+    import type {Settings} from '#lib/types.ts';
+    import {getErrorMessage} from '#lib/util/errors.ts';
     import {BalloonHelp, Button, MovableDialog, TextInput} from '@lkmc/system7-ui';
     import {openUrl} from '@tauri-apps/plugin-opener';
 

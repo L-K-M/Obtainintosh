@@ -1,5 +1,7 @@
-import { defineConfig } from "vite";
+import adapter from "@sveltejs/adapter-static";
 import { sveltekit } from "@sveltejs/kit/vite";
+import { vitePreprocess } from "@sveltejs/vite-plugin-svelte";
+import { defineConfig } from "vite";
 import bundledModules from "./scripts/bundled-modules.mjs";
 
 // Minifying strips license comments; every chunk points to the notices file
@@ -10,15 +12,29 @@ const banner =
 const keepFontFiles = (/** @type {string} */ file) =>
   /\.(?:woff2?|ttf|otf|eot)$/i.test(file) ? false : undefined;
 
+// The targets of Vite 6, for the webviews of older systems.
+const webviews = ["es2020", "edge88", "firefox78", "chrome87", "safari14"];
+
 // @ts-expect-error process is a nodejs global
 const host = process.env.TAURI_DEV_HOST;
 
 // https://vite.dev/config/
 export default defineConfig(async () => ({
-  plugins: [sveltekit(), bundledModules()],
-  // Keeps the /*! banner from Vite 7.2 on, whose minifier drops it by default.
-  esbuild: { legalComments: /** @type {const} */ ("inline") },
-  build: { assetsInlineLimit: keepFontFiles, rollupOptions: { output: { banner } } },
+  plugins: [
+    // Tauri has no Node server, so every route is served from index.html.
+    sveltekit({
+      preprocess: vitePreprocess(),
+      adapter: adapter({ fallback: "index.html" }),
+    }),
+    bundledModules(),
+  ],
+  // Rolldown adds postBanner after minifying, so the comment survives.
+  build: {
+    target: webviews,
+    cssTarget: webviews,
+    assetsInlineLimit: keepFontFiles,
+    rolldownOptions: { output: { postBanner: banner } },
+  },
 
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //

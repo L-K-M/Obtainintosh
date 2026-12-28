@@ -1,9 +1,9 @@
 <script lang="ts">
     import {onMount, tick} from 'svelte';
 
-    import type {App, InstallGuide, SourceInput, SystemColors} from '$lib/types';
-    import AddAppDialog from '$lib/components/dialogs/AddAppDialog.svelte';
-    import SettingsPanel from '$lib/components/dialogs/SettingsPanel.svelte';
+    import type {App, InstallGuide, SourceInput, SystemColors} from '#lib/types.ts';
+    import AddAppDialog from '#lib/components/dialogs/AddAppDialog.svelte';
+    import SettingsPanel from '#lib/components/dialogs/SettingsPanel.svelte';
     import {
         ConfirmDialog,
         ErrorBanner,
@@ -11,24 +11,24 @@
         TitleBar,
         getSystem7WindowStyle
     } from '@lkmc/system7-ui';
-    import Toolbar from '$lib/components/Toolbar.svelte';
-    import AppTable from '$lib/components/AppTable.svelte';
-    import UpdateNotice from '$lib/components/UpdateNotice.svelte';
+    import Toolbar from '#lib/components/Toolbar.svelte';
+    import AppTable from '#lib/components/AppTable.svelte';
+    import UpdateNotice from '#lib/components/UpdateNotice.svelte';
 
     import {getCurrentWindow} from '@tauri-apps/api/window';
     import {listen} from '@tauri-apps/api/event';
     import {openUrl} from '@tauri-apps/plugin-opener';
-    import CheckProgressDialog from '$lib/components/dialogs/CheckProgressDialog.svelte';
-    import DownloadProgressDialog from '$lib/components/dialogs/DownloadProgressDialog.svelte';
-    import InstallGuideDialog from '$lib/components/dialogs/InstallGuideDialog.svelte';
-    import {windowFocused} from '$lib/util/windowState';
-    import AboutDialog from '$lib/components/dialogs/AboutDialog.svelte';
-    import { WindowManager } from '$lib/windowManager';
+    import CheckProgressDialog from '#lib/components/dialogs/CheckProgressDialog.svelte';
+    import DownloadProgressDialog from '#lib/components/dialogs/DownloadProgressDialog.svelte';
+    import InstallGuideDialog from '#lib/components/dialogs/InstallGuideDialog.svelte';
+    import {windowFocused} from '#lib/util/windowState.ts';
+    import AboutDialog from '#lib/components/dialogs/AboutDialog.svelte';
+    import { WindowManager } from '#lib/windowManager.ts';
 
-    import { appStore } from '$lib/util/appStore';
-    import { getErrorMessage } from '$lib/util/errors';
-    import { notifications } from '$lib/util/notifications';
-    import { TauriService } from '$lib/tauri';
+    import { appStore } from '#lib/util/appStore.ts';
+    import { getErrorMessage } from '#lib/util/errors.ts';
+    import { notifications } from '#lib/util/notifications.ts';
+    import { TauriService } from '#lib/tauri.ts';
 
     type AddModal = {type: 'add'; app: App | null};
     type ConfirmRemoveModal = {type: 'confirm-remove'; appId: string; appName: string};

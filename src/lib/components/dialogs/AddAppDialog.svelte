@@ -1,9 +1,9 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
-  import { TauriService } from '$lib/tauri';
-  import type { App, ReleasePrograms, SourceInput, SourceType } from '$lib/types';
-  import { getErrorMessage } from '$lib/util/errors';
-  import { programDisplayName } from '$lib/util/programNames';
+  import { TauriService } from '#lib/tauri.ts';
+  import type { App, ReleasePrograms, SourceInput, SourceType } from '#lib/types.ts';
+  import { getErrorMessage } from '#lib/util/errors.ts';
+  import { programDisplayName } from '#lib/util/programNames.ts';
   import { BalloonHelp, Button, Dropdown, MovableDialog, TextInput } from '@lkmc/system7-ui';
 
 

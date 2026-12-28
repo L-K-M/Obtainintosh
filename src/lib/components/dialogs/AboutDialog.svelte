@@ -1,8 +1,8 @@
 <script lang="ts">
   import { Button, ModalDialog } from '@lkmc/system7-ui';
-  import aboutImg from '$lib/assets/about.png';
-  import { TauriService } from '$lib/tauri';
-  import { getErrorMessage } from '$lib/util/errors';
+  import aboutImg from '#lib/assets/about.png';
+  import { TauriService } from '#lib/tauri.ts';
+  import { getErrorMessage } from '#lib/util/errors.ts';
   export let onClose: () => void;
 
   // The bundled code's license texts, loaded when the user asks for them.
