@@ -6,6 +6,10 @@ releases are produced by pushing a version tag. Everything works with **no secre
 configured** — code signing and notarization are optional and only kick in when
 the relevant secrets are present.
 
+**Mac jobs.** GitHub has few Mac machines, so the Mac jobs run only for releases and
+when started by hand (`gh workflow run ci.yml --ref <branch>`). On pull requests and
+pushes to `main` they are skipped.
+
 Obtainintosh started as a **Mac OS X** application (an "Obtainium for OS X") and
 now also ships for Linux, so the release matrix covers macOS (`.dmg`) and
 Linux (`.deb`, `.rpm`, `.AppImage` and `.flatpak`). Each platform has backend
