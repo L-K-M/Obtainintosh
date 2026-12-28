@@ -1,7 +1,7 @@
 <script lang="ts">
-    import type { App } from '$lib/types';
+    import type { App } from '#lib/types.ts';
     import { BalloonHelp, Button, DownloadIcon, EditIcon, FolderIcon, TrashIcon } from '@lkmc/system7-ui';
-    import alertIcon from '$lib/assets/alert-icon.png';
+    import alertIcon from '#lib/assets/alert-icon.png';
 
 
 

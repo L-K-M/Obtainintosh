@@ -1,6 +1,6 @@
 import { fireEvent, render, waitFor } from '@testing-library/svelte';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import type { InstallGuide } from '$lib/types';
+import type { InstallGuide } from '#lib/types.ts';
 import InstallGuideDialog from './InstallGuideDialog.svelte';
 
 const COMMAND = 'sudo dnf install /home/anna/Downloads/obtainintosh/my-app-1.2.0-1.x86_64.rpm';

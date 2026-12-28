@@ -47,7 +47,8 @@ The CI workflow has four parallel jobs:
   (`scripts/test-rpm.sh`), which fails on a missing dependency or library.
 - **Flatpak notices** validates the AppStream metadata and runs
   `scripts/build-flatpak.sh` as the release does; the script fails unless the
-  notices reach `/app/share/doc/obtainintosh/`.
+  notices reach `/app/share/doc/obtainintosh/`. `scripts/test-flatpak.sh` then
+  starts the Flatpak on a virtual screen and waits for its window.
 
 Obtainintosh's `src-tauri` is a single crate (not a Cargo workspace), so the cargo
 commands run without `--workspace`. There is no `Cargo.toml` at the repository

@@ -1,7 +1,7 @@
 import { writable } from 'svelte/store';
-import type { App, CheckOutcome, DownloadResult, ImportSummary, SourceInput } from '$lib/types';
-import { TauriService } from '$lib/tauri';
-import { getErrorMessage } from '$lib/util/errors';
+import type { App, CheckOutcome, DownloadResult, ImportSummary, SourceInput } from '#lib/types.ts';
+import { TauriService } from '#lib/tauri.ts';
+import { getErrorMessage } from '#lib/util/errors.ts';
 import { notifications } from './notifications';
 
 function createAppStore() {

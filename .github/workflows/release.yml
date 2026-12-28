@@ -17,6 +17,12 @@ on:
 permissions:
   contents: write # create the GitHub Release and upload assets
 
+# One run per tag, so a manual run cannot replace files while the tag's own run
+# publishes them.
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
 env:
   CARGO_TERM_COLOR: always
   # The tag being released: the pushed tag, or the workflow_dispatch input.
@@ -197,7 +203,7 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@v7
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
 
       - name: Install Rust toolchain
@@ -350,7 +356,7 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@v7
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
 
       - name: Install Rust toolchain

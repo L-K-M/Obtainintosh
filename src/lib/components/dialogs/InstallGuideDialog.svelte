@@ -1,7 +1,7 @@
 <script lang="ts">
     import { onDestroy } from 'svelte';
     import { Button, ModalDialog } from '@lkmc/system7-ui';
-    import type { InstallGuide, PackageFormat } from '$lib/types';
+    import type { InstallGuide, PackageFormat } from '#lib/types.ts';
 
     // Shown on Linux once a file is downloaded. Installing it takes the
     // administrator's password and a tool that depends on the distribution,

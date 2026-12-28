@@ -2,7 +2,7 @@ import { fireEvent, render } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import AddAppDialog from './AddAppDialog.svelte';
-import type { ReleasePrograms, SourceInput } from '$lib/types';
+import type { ReleasePrograms, SourceInput } from '#lib/types.ts';
 
 const native = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: native.invoke }));

@@ -22,5 +22,17 @@
       "files": ["licenses/fonts/Sysfont-OFL.txt", "licenses/fonts/Geneva-9.1-OFL.txt"],
       "note": "Fonts: Sysfont (Alina Sava, SIL Open Font License 1.1) and Geneva 9.1 (Kelsey Higham, SIL Open Font License 1.1)."
     }
-  }
+  },
+  // Code the bundler injects without an installed package.
+  "components": [
+    {
+      "name": "@oxc-project/runtime (helpers injected by Rolldown)",
+      "version": "0.164.0",
+      "license": "MIT",
+      "url": "https://github.com/oxc-project/oxc/tree/main/npm/runtime",
+      "files": ["licenses/js/oxc-project-runtime-LICENSE", "licenses/js/babel-runtime-LICENSE"],
+      "modules": ["@oxc-project+runtime@"],
+      "reason": "Rolldown's native binding embeds @oxc-project/runtime's helpers and inlines them when it lowers newer syntax for older webviews; no package is installed. LICENSE from the @oxc-project/runtime 0.164.0 npm tarball; its README says the helpers are copied from @babel/runtime, so Babel's LICENSE (from the @babel/runtime 8.0.8 tarball) is included."
+    }
+  ]
 }

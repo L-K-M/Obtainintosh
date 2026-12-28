@@ -175,7 +175,7 @@ The download directory is temporary and may be cleared by the operating system. 
 
 ## Build from source
 
-Install Node.js 20, npm, and the stable Rust toolchain. On Ubuntu, also install the Tauri v2 system prerequisites:
+Install Node.js 22.17 or newer, npm, and the stable Rust toolchain. On Ubuntu, also install the Tauri v2 system prerequisites:
 
 ```bash
 sudo apt install libwebkit2gtk-4.1-dev build-essential curl wget file \

@@ -1,5 +1,5 @@
 <script lang="ts">
-    import type { App } from '$lib/types';
+    import type { App } from '#lib/types.ts';
     import AppRow from './AppRow.svelte';
     import semver from 'semver';
     import { DataTable } from '@lkmc/system7-ui';

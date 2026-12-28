@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
-import { getErrorMessage } from '$lib/util/errors';
-import { notifications } from '$lib/util/notifications';
+import { getErrorMessage } from '#lib/util/errors.ts';
+import { notifications } from '#lib/util/notifications.ts';
 
 /**
  * Lightweight in-app update check. Asks the Rust `check_for_update` command (which
