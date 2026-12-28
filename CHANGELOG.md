@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.7.0 - 2026-12-28
 
 - Linux: pick the release file that suits the distribution. Besides `.deb`
   and AppImage, Obtainintosh now offers `.rpm` packages (Fedora, RHEL,
