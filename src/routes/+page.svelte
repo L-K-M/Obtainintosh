@@ -1,7 +1,7 @@
 <script lang="ts">
     import {onMount, tick} from 'svelte';
 
-    import type {App, SourceInput, SystemColors} from '$lib/types';
+    import type {App, InstallGuide, SourceInput, SystemColors} from '$lib/types';
     import AddAppDialog from '$lib/components/dialogs/AddAppDialog.svelte';
     import SettingsPanel from '$lib/components/dialogs/SettingsPanel.svelte';
     import {
@@ -20,6 +20,7 @@
     import {openUrl} from '@tauri-apps/plugin-opener';
     import CheckProgressDialog from '$lib/components/dialogs/CheckProgressDialog.svelte';
     import DownloadProgressDialog from '$lib/components/dialogs/DownloadProgressDialog.svelte';
+    import InstallGuideDialog from '$lib/components/dialogs/InstallGuideDialog.svelte';
     import {windowFocused} from '$lib/util/windowState';
     import AboutDialog from '$lib/components/dialogs/AboutDialog.svelte';
     import { WindowManager } from '$lib/windowManager';
@@ -31,7 +32,14 @@
 
     type AddModal = {type: 'add'; app: App | null};
     type ConfirmRemoveModal = {type: 'confirm-remove'; appId: string; appName: string};
-    type ModalState = AddModal | {type: 'settings'} | ConfirmRemoveModal | {type: 'about'} | null;
+    type InstallModal = {type: 'install'; appId: string; guide: InstallGuide};
+    type ModalState =
+        | AddModal
+        | {type: 'settings'}
+        | ConfirmRemoveModal
+        | InstallModal
+        | {type: 'about'}
+        | null;
 
     let activeModal: ModalState = null;
     let isWindowShaded = false;
@@ -218,9 +226,16 @@
     }
 
 
-
-    function handleInstall(appId: string) {
-        appStore.downloadAndInstall(appId);
+    async function handleInstall(appId: string) {
+        const result = await appStore.downloadAndInstall(appId);
+        if (!result) return;
+        // A shortcut can open another dialog during the download, and the
+        // form in it must not be replaced.
+        if (result.guide && !activeModal) {
+            activeModal = {type: 'install', appId, guide: result.guide};
+        } else {
+            notifications.add(result.message, 'success');
+        }
     }
 
     // The menu, the toolbar, and the keyboard all land here, so the guard
@@ -239,8 +254,15 @@
         await appStore.exportApps();
     }
 
-    function handleReveal(appId: string) {
-        appStore.revealDownload(appId);
+    async function handleReveal(appId: string) {
+        // Without a guide the file is shown right away, which also reports
+        // when it is gone.
+        const guide = await TauriService.getInstallGuide(appId).catch(() => null);
+        if (guide && !activeModal) {
+            activeModal = {type: 'install', appId, guide};
+        } else {
+            await appStore.revealDownload(appId);
+        }
     }
 
     async function handleOpenUrl(url: string) {
@@ -367,6 +389,13 @@
             okText="Remove"
             onconfirm={() => confirmRemove(modal)}
             oncancel={() => cancelRemove(modal)}
+        />
+    {:else if activeModal?.type === 'install'}
+        {@const modal = activeModal}
+        <InstallGuideDialog
+            guide={modal.guide}
+            onreveal={() => appStore.revealDownload(modal.appId)}
+            onclose={() => closeModal(modal)}
         />
     {:else if activeModal?.type === 'about'}
         {@const modal = activeModal}

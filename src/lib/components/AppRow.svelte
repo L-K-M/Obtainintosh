@@ -120,6 +120,10 @@
             </BalloonHelp>
         {:else if app.current_version}
             <span class="status-badge ok">Up to Date</span>
+        {:else if app.install_path}
+            <BalloonHelp message="This program is installed, but doesn't say which version it is.">
+                <span class="status-badge unknown">Version Unknown</span>
+            </BalloonHelp>
         {:else}
             <span class="status-badge not-installed">Not Installed</span>
         {/if}
@@ -127,9 +131,9 @@
     <td class="col-actions">
         <div class="action-buttons">
             {#if downloadedLatest}
-                <BalloonHelp message="This version's file is already downloaded — show it in the file manager">
+                <BalloonHelp message="This version is already downloaded. Continue with the file">
                     <Button variant="icon" onclick={() => { if(onreveal) onreveal(app.id); }}>
-                        <FolderIcon alt="Show in file manager"/>
+                        <FolderIcon alt="Continue with downloaded file"/>
                     </Button>
                 </BalloonHelp>
             {:else if hasUpdate}

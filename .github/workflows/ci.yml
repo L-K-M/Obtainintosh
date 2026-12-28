@@ -58,8 +58,8 @@ jobs:
     name: Rust (fmt, clippy, test — ${{ matrix.platform }})
     # Obtainintosh ships for macOS and Linux, and each OS has code the other
     # never compiles (`#[cfg(target_os = ...)]`: AppKit system colors and the
-    # .app scanner on macOS; the dpkg/AppImage detection and D-Bus reveal on
-    # Linux) — so lint and test on both real targets.
+    # .app scanner on macOS; package detection and D-Bus reveal on Linux), so
+    # lint and test on both real targets.
     strategy:
       fail-fast: false
       matrix:
@@ -127,8 +127,9 @@ jobs:
         working-directory: src-tauri
 
   # Build the packages users download and check that the license notices are
-  # inside them: the macOS app, and the Linux .deb and AppImage (the release
-  # workflow builds the same bundles; the Flatpak job below repacks the .deb).
+  # inside them: the macOS app, and the Linux .deb, AppImage and .rpm (the
+  # release workflow builds the same bundles; the Flatpak job below repacks
+  # the .deb).
   bundles:
     name: Bundle notices (${{ matrix.platform }})
     strategy:
@@ -143,14 +144,15 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      # As in release.yml; squashfs-tools for scripts/appimage-notices.py.
+      # As in release.yml; squashfs-tools for scripts/appimage-notices.py, rpm
+      # for scripts/build-rpm.sh.
       - name: Install Tauri system dependencies (Linux)
         if: startsWith(matrix.platform, 'ubuntu')
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file \
             libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev patchelf xdg-utils \
-            squashfs-tools
+            squashfs-tools rpm
 
       - name: Set up Node
         uses: actions/setup-node@v7
@@ -216,6 +218,14 @@ jobs:
           test -s "$tmp/squashfs-root/usr/share/doc/libglib2.0-0/copyright"
           grep -q 'Bundled system libraries' "$tmp/squashfs-root/$doc/Third-Party-Notices.txt"
           grep -q 'type2-runtime' "$tmp/squashfs-root/$doc/Third-Party-Notices.txt"
+
+      # The .deb's files as an .rpm, installed in clean Fedora and openSUSE
+      # containers.
+      - name: Build and test the RPM package
+        if: startsWith(matrix.platform, 'ubuntu')
+        run: |
+          scripts/build-rpm.sh src-tauri/target/release/bundle/deb/*.deb dist
+          scripts/test-rpm.sh dist/obtainintosh-*.rpm sh -c 'command -v obtainintosh'
 
   # The release's Flatpak repacks a .deb built on Ubuntu 24.04;
   # scripts/build-flatpak.sh fails unless the notices reach /app/share/doc.

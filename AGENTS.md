@@ -175,7 +175,8 @@ may waive review; report that waiver rather than claiming review passed.
 - Obtainintosh's own code is MIT (`LICENSE`). Keep the license statements in
   `package.json`, `src-tauri/Cargo.toml`, the AppStream metainfo
   (`src-tauri/linux/`), the Debian copyright spec
-  (`licenses/linux/copyright.json`) and the README consistent with it.
+  (`licenses/linux/copyright.json`), `rpm/obtainintosh.spec` and the README
+  consistent with it.
 - Before adding a dependency, vendored file or bundled asset (fonts, images,
   icons, data), confirm its license allows redistribution in our packages.
   Never vendor third-party code without its license file.

@@ -3,12 +3,12 @@
 > [!IMPORTANT]
 > LLM disclosure: This codebase was written with substantial help from large language models: AI coding agents working from the [`AGENTS.md`](AGENTS.md) brief in this repo.
 
-Obtainintosh is a desktop app for macOS and Linux that tracks applications and fonts distributed through GitHub or Forgejo releases. It compares releases with what is installed — `.app` bundles in `/Applications` or `~/Applications` on macOS; dpkg packages and AppImages on Linux; fonts in the font folders on both — downloads a release asset suitable for the platform it runs on, and reveals the downloaded file in the file manager.
+Obtainintosh is a desktop app for macOS and Linux that tracks applications and fonts distributed through GitHub or Forgejo releases. It compares releases with what is installed: `.app` bundles in `/Applications` or `~/Applications` on macOS; dpkg, rpm and pacman packages, Flatpaks and AppImages on Linux; fonts in the font folders on both. It downloads the release asset that suits the computer it runs on, then reveals the file in Finder on macOS or shows how to install it on Linux.
 
 Obtainintosh currently supports GitHub repositories and Forgejo instances, including private instances that require a username and an application key. GitLab and arbitrary download pages are not supported.
 
 > [!IMPORTANT]
-> Obtainintosh does not install or replace applications. It downloads and reveals release files; you must inspect and install them yourself.
+> Obtainintosh does not install or replace applications. It downloads release files; you must inspect and install them yourself.
 
 **Latest release:** v<!-- version -->1.6.2<!-- /version --> | [Download from GitHub Releases](https://github.com/L-K-M/Obtainintosh/releases/latest)
 
@@ -20,9 +20,9 @@ The release workflow builds Obtainintosh for:
 
 - macOS on Apple Silicon (`aarch64-apple-darwin`), as a `.dmg`
 - macOS on Intel (`x86_64-apple-darwin`), as a `.dmg`
-- Linux on x86_64 (`x86_64-unknown-linux-gnu`), as a `.deb`, an `.AppImage` and a `.flatpak`
+- Linux on x86_64 (`x86_64-unknown-linux-gnu`), as a `.deb`, an `.rpm`, an `.AppImage` and a `.flatpak`
 
-No minimum macOS version is currently documented. The `.deb` and `.AppImage` are built on Ubuntu 22.04, so they run on Ubuntu 22.04 and later; the `.deb` targets Debian-family distributions, and the `.AppImage` should work on any distribution with a comparable glibc. The `.flatpak` runs against the GNOME runtime on any distribution with Flatpak, independent of the build host. Obtainintosh is not released for Windows.
+No minimum macOS version is currently documented. The `.deb`, `.rpm` and `.AppImage` are built on Ubuntu 22.04, so they need glibc 2.35 or later; the `.AppImage` should work on any distribution that has it. The `.deb` is for Ubuntu 22.04 and later and other Debian-family distributions. The `.rpm` is for Fedora and openSUSE; each release is installed on Fedora 45 and openSUSE Tumbleweed before it is published. The `.flatpak` runs against the GNOME runtime on any distribution with Flatpak, independent of the build host. Obtainintosh is not released for Windows.
 
 Release builds can be produced without Apple signing credentials. The workflow enables signing and notarization only when the required secrets are configured, so this repository does not guarantee that a given release asset is signed or notarized. Check the release details and verify that downloads came from this repository before bypassing any macOS security warning. The Linux packages are not signed.
 
@@ -34,20 +34,29 @@ On macOS:
 2. Download the `.dmg` for your Mac's architecture: Apple Silicon or Intel.
 3. Open the disk image and copy Obtainintosh to your Applications folder.
 
-On Ubuntu (and other Debian-family distributions):
+On Linux, open the [latest GitHub Release](https://github.com/L-K-M/Obtainintosh/releases/latest), download the package for your distribution and install it:
 
-1. Open the [latest GitHub Release](https://github.com/L-K-M/Obtainintosh/releases/latest).
-2. Download the `.deb` and install it (double-click it, or run `sudo apt install ./obtainintosh_<version>_amd64.deb`), **or** install the `.flatpak` bundle (`flatpak install --user ./Obtainintosh-<version>-linux.flatpak`; the GNOME runtime is fetched from Flathub, so add that remote first if it is not configured), **or** download the `.AppImage`, mark it executable (`chmod +x`), and run it directly. Keeping AppImages in `~/Applications` lets Obtainintosh detect their versions.
+| Distribution | File | Command |
+| --- | --- | --- |
+| Ubuntu, Debian and their relatives | `.deb` | `sudo apt install ./Obtainintosh_<version>_amd64.deb` |
+| Fedora | `.rpm` | `sudo dnf install ./obtainintosh-<version>-1.x86_64.rpm` |
+| openSUSE | `.rpm` | `sudo zypper install --allow-unsigned-rpm ./obtainintosh-<version>-1.x86_64.rpm` |
+| Any, with Flatpak | `.flatpak` | `flatpak install --user ./Obtainintosh-<version>-linux.flatpak` |
+| Any | `.AppImage` | `install -D -m 755 Obtainintosh_<version>_amd64.AppImage -t ~/Applications` |
+
+The Flatpak's GNOME runtime comes from Flathub, so [set up Flathub](https://flathub.org/setup) first if your distribution has not. An AppImage runs from anywhere once it is executable; in `~/Applications` Obtainintosh also finds it as an installed program.
+
+To see which programs are installed, the Flatpak asks the package tools outside its sandbox. The permission for that (`org.freedesktop.Flatpak`) would allow it to run any program. If you would rather not grant it, use another package, or take the permission away with `flatpak override --user --no-talk-name=org.freedesktop.Flatpak ch.lkmc.obtainintosh`; the Flatpak then sees only AppImages as installed.
 
 ## Use Obtainintosh
 
 1. Choose **Add Program** and enter a repository URL such as `https://github.com/owner/project` or `https://codeberg.org/owner/project`.
-2. Enter the application's name so Obtainintosh can detect its installed version: on macOS, the bundle name as it appears in `/Applications` or `~/Applications`; on Linux, the name of its dpkg package (case and spaces don't matter — "My App" finds `my-app`) or of an AppImage in `~/Applications` or `~/.local/bin`. An installed package takes precedence over an AppImage of the same name, and when several versions of an AppImage sit side by side, the highest version counts as the installed one.
+2. Enter the application's name so Obtainintosh can detect its installed version: on macOS, the bundle name as it appears in `/Applications` or `~/Applications`; on Linux, the name of its package, its Flatpak or its AppImage in `~/Applications` or `~/.local/bin`. See [Installed programs on Linux](#installed-programs-on-linux).
 3. If the repository publishes several programs in each release, choose the one to track under **Program in Release**. See [Releases with several programs](#releases-with-several-programs).
 4. Leave **Source** on *Detect automatically* for a `github.com` repository, and choose *Forgejo* for an instance whose address does not identify the software. See [Forgejo instances](#forgejo-instances).
 5. Check for updates. Obtainintosh also checks tracked applications when it starts.
-6. Download an available update. Obtainintosh saves the asset to a temporary directory and reveals it in the file manager (Finder on macOS). If the latest version's file is already in that directory, the download button is replaced by a folder button that reveals the cached file instead of downloading it again; the download button returns once a newer version is released or the file is cleared from the temporary directory.
-7. Open the downloaded file (`.dmg`, `.pkg`, `.deb`, archive, font, …) and complete installation manually. An `.AppImage` just needs to be marked executable and moved wherever you keep AppImages.
+6. Download an available update. Obtainintosh saves the asset to a temporary directory. If the latest version's file is already there, a folder button takes the place of the download button and leads to that file; the download button returns once a newer version is released or the file is cleared from the temporary directory.
+7. Install the downloaded file. On macOS, Obtainintosh reveals it in Finder; open it there. On Linux, a dialog names the terminal command that installs it on your distribution, for example `sudo dnf install` for an `.rpm` on Fedora. **Copy** copies it. **Show File** leads to the file, for example to open it in a graphical installer. For an archive or a font, the dialog says what to do with the file instead.
 
 Obtainintosh reads the latest published release. If a repository has no normal latest release, it can fall back to the newest non-draft release, including a prerelease.
 
@@ -111,15 +120,27 @@ On macOS, it looks for these formats in priority order:
 
 For generic archives such as `.tar.gz` and `.zip`, the filename must identify macOS or a supported architecture with a term such as `mac`, `macos`, `darwin`, `osx`, `universal`, `arm64`, `aarch64`, or `x86_64`. Universal assets are preferred, followed by assets matching the Mac's native architecture.
 
-On Linux, the priority order is:
+On Linux, the order depends on the distribution:
 
-1. `.deb`
+1. Its own packages: `.deb` on Debian, Ubuntu and their relatives; `.rpm` on Fedora, RHEL, openSUSE and theirs; `.pkg.tar.zst` or `.pkg.tar.xz` on Arch Linux. Other kinds of packages are not used.
 2. `.AppImage`
-3. `.tar.gz`
-4. `.zip`
+3. `.flatpak`; last of all when Flatpak is not installed
+4. Archives: `.tar.gz`, `.tgz`, `.tar.xz`, `.tar.bz2`, `.tar.zst` and `.zip`
 5. Font files (see [Fonts](#fonts))
 
-For generic archives, the filename must identify Linux with a term such as `linux`, `ubuntu`, or `debian`. Assets naming the machine's architecture (`amd64`, `x86_64`, `arm64`, `aarch64`) are preferred over unmarked ones, and assets naming a different architecture are skipped — there is no Rosetta on Linux. `.rpm` assets are not used.
+A program that is already installed keeps its format as long as the release has it, so an installed Flatpak is updated with a Flatpak even where an `.rpm` would come first. On Fedora Silverblue, Bazzite and other systems that `rpm-ostree` manages, Flatpaks and AppImages come before `.rpm` packages. Systems that can't install downloaded packages, such as SteamOS and openSUSE MicroOS, skip them. Snap packages are not used, because `snapd` updates them itself.
+
+Among several packages of one format, the one built for your release of the distribution wins (`noble` or `ubuntu24.04` on Ubuntu 24.04, `fc45` on Fedora 45), then one for the distribution in general, then one that names no distribution, then one for an earlier release. Linux Mint, Zorin OS and other derivatives count as the Ubuntu or Debian release they are based on. A package for another distribution is used only when the release has no other suitable format, and one for a later release of yours only when there is nothing else.
+
+For generic archives, the filename must identify Linux with a term such as `linux`, `ubuntu`, or `debian`. Assets naming the machine's architecture (`amd64`, `x86_64`, `arm64`, `aarch64`) are preferred over unmarked ones, and assets naming a different architecture are skipped, because there is no Rosetta on Linux.
+
+### Installed programs on Linux
+
+Obtainintosh asks the package manager (dpkg, rpm or pacman) and Flatpak what is installed, and looks for AppImages in `~/Applications` and `~/.local/bin`. A program is found by the name of its package, by its Flatpak's name or the program's name in its application ID (`telegram` in `org.telegram.desktop`), or by the beginning of its AppImage's file name.
+
+Case, spaces, dashes and the word "and" don't matter: "My App" finds `my-app`, and "ManorsAndMenaces" finds `manors-menaces`. If several installs go by the same name, a package counts before a Flatpak, and a Flatpak before an AppImage. Of several AppImages, the one with the highest version counts.
+
+The status **Version Unknown** means that the program is installed but does not say which version it is, like an AppImage with no version in its file name. Programs unpacked from an archive are not found.
 
 ### Releases with several programs
 
@@ -148,8 +169,9 @@ Public repositories work without a token, but unauthenticated GitHub API request
 
 - Tracked applications, settings, tokens, and Forgejo application keys: `~/Library/Application Support/Obtainintosh/apps.json` on macOS; `$XDG_DATA_HOME/Obtainintosh/apps.json` (usually `~/.local/share/Obtainintosh/apps.json`) on Linux
 - Downloads: the system temporary directory under `obtainintosh-downloads`, one directory per program and version (`obtainintosh-downloads/<program>/<version>/<file>`)
+- The Flatpak keeps both below `~/.var/app/ch.lkmc.obtainintosh/`: the list in `data/Obtainintosh/apps.json`, downloads in `cache/obtainintosh-downloads/`
 
-The download directory is temporary and may be cleared by the operating system. Move files elsewhere if you need to keep them.
+The download directory is temporary and may be cleared by the operating system. The Flatpak clears its own: a new version replaces the program's older downloads. Move files elsewhere if you need to keep them.
 
 ## Build from source
 
@@ -169,7 +191,7 @@ npm ci
 npm run tauri dev
 ```
 
-To create local bundles (a `.dmg` on macOS; a `.deb`, an `.AppImage` and a `.flatpak` on Linux):
+To create local bundles (a `.dmg` on macOS; a `.deb`, an `.AppImage`, an `.rpm` and a `.flatpak` on Linux):
 
 ```bash
 scripts/build.sh            # everything this machine can build
@@ -177,7 +199,7 @@ scripts/build.sh --install  # macOS only: build Obtainintosh.app into /Applicati
 scripts/build.sh --run      # …or launch it
 ```
 
-Bundles for the host architecture are written below `src-tauri/target/release/bundle/` (the `.flatpak` lands in `dist/`). The release workflow cross-builds the separate Apple Silicon and Intel targets and builds the Linux packages on Ubuntu 22.04.
+Bundles for the host architecture are written below `src-tauri/target/release/bundle/` (the `.rpm` and the `.flatpak` land in `dist/`). The release workflow cross-builds the separate Apple Silicon and Intel targets and builds the Linux packages on Ubuntu 22.04 (the `.flatpak` on Ubuntu 24.04).
 
 ## Troubleshooting
 
@@ -188,7 +210,7 @@ The repository has no published releases that Obtainintosh can see. Draft releas
 ### No macOS-compatible or Linux-compatible asset found
 
 - Confirm that the repository has a published release with an asset in one of the formats listed under [Supported release assets](#supported-release-assets) for your platform.
-- For `.tar.gz` and `.zip` files, confirm that the filename clearly identifies the platform or the architecture using one of the terms listed above.
+- For archives such as `.tar.gz` and `.zip`, confirm that the filename clearly identifies the platform or the architecture using one of the terms listed above.
 - Confirm that the release provides an asset matching your machine's architecture (or, on macOS, a universal one).
 - For a program chosen under **Program in Release**, the message names it and lists the programs the newest release offers your platform. Edit the program and choose one of those.
 - If the project's naming does not match Obtainintosh's rules, download the correct asset directly from its release page.
@@ -222,5 +244,5 @@ The repository is visible, but its releases are turned off in its settings, so i
 Obtainintosh's own code is released under the [MIT License](./LICENSE). The apps bundle third-party code that keeps its own licenses: Tauri and its other Rust crates, the Rust standard library, Svelte, markdown-it and other npm packages, and the Sysfont and Geneva 9.1 fonts (SIL Open Font License 1.1). The MPL-2.0 crate `option-ext` is used unmodified; the notices give the location of its source. The Linux AppImage also bundles Ubuntu 22.04 libraries, most of them under the LGPL, and the AppImage runtime, which statically links libfuse (LGPL-2.1). Their notices ship inside each package:
 
 - macOS: `Obtainintosh.app/Contents/Resources/` holds `Third-Party-Notices.txt`, `Rust-Licenses.html` and `LICENSE.txt`.
-- Linux `.deb` and AppImage: `/usr/share/doc/obtainintosh/` holds the Debian `copyright` file, `Third-Party-Notices.txt` and `Rust-Licenses.html`; the AppImage adds `SOURCES.txt`, which names the exact source package of each bundled library. The Flatpak has the same files in `/app/share/doc/obtainintosh/`.
+- Linux `.deb`, `.rpm` and AppImage: `/usr/share/doc/obtainintosh/` holds the Debian `copyright` file, `Third-Party-Notices.txt` and `Rust-Licenses.html`; the AppImage adds `SOURCES.txt`, which names the exact source package of each bundled library. The Flatpak has the same files in `/app/share/doc/obtainintosh/`.
 - In the app: the **Licenses** button in the About dialog shows `Third-Party-Notices.txt`.

@@ -1,4 +1,6 @@
 use crate::app_list::{self, RejectedEntry};
+use crate::install_guide::InstallGuide;
+use crate::linux_system::{in_flatpak, LinuxSystem, PackageFormat};
 use crate::models::{
     bounded_check_message, App, CheckAttempt, CheckAttemptState, DownloadedRelease,
     ReleasePrograms, Settings, SourceType, SystemColors,
@@ -36,14 +38,6 @@ const RELEASE_CHECK_CONCURRENCY: usize = 4;
 const FILE_MANAGER_NAME: &str = "Finder";
 #[cfg(not(target_os = "macos"))]
 const FILE_MANAGER_NAME: &str = "the file manager";
-
-#[cfg(target_os = "macos")]
-const REVEAL_SUCCESS_MESSAGE: &str =
-    "The file was revealed in Finder. Please double-click it to install.";
-#[cfg(not(target_os = "macos"))]
-const REVEAL_SUCCESS_MESSAGE: &str = "The file was revealed in the file manager. \
-     Please install it from there (a .deb opens in the package installer and a \
-     font in the font viewer; an AppImage needs to be marked executable).";
 
 /// Holds the single global download slot for as long as it is alive, so a
 /// second download — for any app — is refused rather than racing the first.
@@ -234,6 +228,12 @@ fn stored_asset_filter(app: &App) -> Result<Option<AssetFilter>> {
         .map_err(|error| anyhow::anyhow!("The stored program filter is invalid: {error}"))
 }
 
+/// The format a program is installed in, for an update to stay with it. None
+/// on macOS, where a program is an app bundle whatever it was released as.
+fn installed_format(app: &App) -> Option<PackageFormat> {
+    PackageFormat::from_location(app.install_path.as_deref()?)
+}
+
 /// What the Add/Edit Program dialog sends about a program: `SourceInput` in
 /// the frontend. `Debug` is deliberately not derived — it carries an
 /// application key.
@@ -266,7 +266,7 @@ pub async fn add_app(input: SourceInput, state: State<'_, AppState>) -> Result<A
 
     // Check if app is already installed. Off the async runtime like every
     // other detection call: it reads directories and, on Linux, shells out to
-    // dpkg-query, which would block a worker thread here.
+    // the package manager, which would block a worker thread here.
     let (current_version, install_path) = detect_installed_app_off_runtime(name.clone()).await?;
 
     let app = App {
@@ -456,15 +456,17 @@ pub async fn check_for_updates(
             async move {
                 let result = async {
                     let filter = stored_asset_filter(&app)?;
+                    let filter = filter.as_ref();
+                    let installed = installed_format(&app);
                     match app.source_type {
                         SourceType::GitHub => {
                             adapter
-                                .get_latest_release(&app.source_url, filter.as_ref())
+                                .get_latest_release(&app.source_url, filter, installed)
                                 .await
                         }
                         SourceType::Forgejo => {
                             ForgejoAdapter::new(forge_credentials(&app))
-                                .get_latest_release(&app.source_url, filter.as_ref())
+                                .get_latest_release(&app.source_url, filter, installed)
                                 .await
                         }
                         SourceType::GitLab => {
@@ -922,12 +924,58 @@ pub async fn reveal_downloaded_file(
     ))
 }
 
+/// How a finished download is reported: `DownloadResult` in the frontend.
+#[derive(Clone, serde::Serialize)]
+pub struct DownloadResult {
+    message: String,
+    /// How to install the file, for the frontend to show instead of the
+    /// message. None on macOS, where Finder shows the file.
+    guide: Option<InstallGuide>,
+}
+
+/// How to install a download. The answer depends on the distribution, which
+/// the first call asks the system for, so it runs off the async runtime.
+async fn install_guide(app: &App, file: &Path) -> Option<InstallGuide> {
+    if cfg!(target_os = "macos") {
+        return None;
+    }
+
+    let file = file.to_path_buf();
+    let installed_at = app.install_path.clone();
+    tokio::task::spawn_blocking(move || {
+        InstallGuide::new(LinuxSystem::current(), &file, installed_at.as_deref())
+    })
+    .await
+    .map_err(|error| log::warn!("Could not work out how to install the download: {error}"))
+    .ok()
+}
+
+/// How to install the file an earlier download left, or None when that file
+/// is gone or the platform shows it in its file manager right away.
+#[tauri::command]
+pub async fn get_install_guide(
+    app_id: String,
+    state: State<'_, AppState>,
+) -> Result<Option<InstallGuide>, String> {
+    let app = state
+        .storage
+        .get_app(&app_id)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "App not found".to_string())?;
+    match &app.downloaded {
+        Some(downloaded) if Path::new(&downloaded.path).is_file() => {
+            Ok(install_guide(&app, Path::new(&downloaded.path)).await)
+        }
+        _ => Ok(None),
+    }
+}
+
 #[tauri::command]
 pub async fn download_and_install(
     app_id: String,
     app_handle: tauri::AppHandle,
     state: State<'_, AppState>,
-) -> Result<String, String> {
+) -> Result<DownloadResult, String> {
     let app = state
         .storage
         .get_app(&app_id)
@@ -948,11 +996,12 @@ pub async fn download_and_install(
     // the same credentials the API call used).
     log::info!("Fetching release info for {}", app.name);
     let filter = stored_asset_filter(&app).map_err(|e| e.to_string())?;
+    let installed = installed_format(&app);
     let (release, download_auth) = match app.source_type {
         SourceType::GitHub => {
             let adapter = GitHubAdapter::new(settings.github_token);
             let release = adapter
-                .get_latest_release(&app.source_url, filter.as_ref())
+                .get_latest_release(&app.source_url, filter.as_ref(), installed)
                 .await
                 .map_err(|e| e.to_string())?;
             (release, None)
@@ -960,7 +1009,7 @@ pub async fn download_and_install(
         SourceType::Forgejo => {
             let adapter = ForgejoAdapter::new(forge_credentials(&app));
             let release = adapter
-                .get_latest_release(&app.source_url, filter.as_ref())
+                .get_latest_release(&app.source_url, filter.as_ref(), installed)
                 .await
                 .map_err(|e| e.to_string())?;
             let auth = adapter
@@ -1027,26 +1076,25 @@ pub async fn download_and_install(
     let download_path = download_result.map_err(|e| e.to_string())?;
 
     log::info!("Downloaded to {}", download_path.display());
+    if in_flatpak() {
+        remove_other_downloads(&download_root(), &app.id, &download_path);
+    }
 
-    // Instead of trying to install automatically (which requires special
-    // privileges), just reveal the file in the platform's file browser so the
-    // user can install it manually
-    log::info!("Revealing downloaded file...");
-    // The message has to reflect what actually happened: telling the user to
-    // look in the file browser when the reveal failed sends them hunting for
-    // a window that was never opened.
-    let reveal_message = match reveal_download(&download_path).await {
-        Ok(()) => {
-            log::info!("File revealed successfully");
-            REVEAL_SUCCESS_MESSAGE.to_string()
-        }
-        Err(error) => {
-            log::warn!("Failed to reveal the download: {error}");
-            format!(
-                "The file could not be revealed in {FILE_MANAGER_NAME} ({:#}). Please open its containing folder manually.",
-                error
-            )
-        }
+    // Installing takes special privileges, so that part is the user's. On
+    // Linux it also depends on the distribution and the format, and the
+    // frontend shows how; on macOS the file is revealed in Finder.
+    let guide = install_guide(&app, &download_path).await;
+    let message = if guide.is_some() {
+        format!(
+            "Downloaded {}. Click its folder button to see how to install it.",
+            release.file_name
+        )
+    } else {
+        format!(
+            "Download finished: {}\n\n{}",
+            download_path.display(),
+            reveal_message(&download_path).await
+        )
     };
 
     // Update app to mark that we've downloaded the latest version
@@ -1067,11 +1115,29 @@ pub async fn download_and_install(
         .update_app(updated_app)
         .map_err(|e| e.to_string())?;
 
-    // Return success message with instructions
-    Ok(format!(
-        "Download finished: {}\n\n{reveal_message}",
-        download_path.display()
-    ))
+    Ok(DownloadResult { message, guide })
+}
+
+/// Reveals a finished download and says how that went. The message has to
+/// reflect what actually happened: telling the user to look in the file
+/// browser when the reveal failed sends them hunting for a window that was
+/// never opened.
+async fn reveal_message(download: &Path) -> String {
+    log::info!("Revealing downloaded file...");
+    match reveal_download(download).await {
+        Ok(()) => {
+            log::info!("File revealed successfully");
+            format!(
+                "The file was revealed in {FILE_MANAGER_NAME}. Please double-click it to install."
+            )
+        }
+        Err(error) => {
+            log::warn!("Failed to reveal the download: {error}");
+            format!(
+                "The file could not be revealed in {FILE_MANAGER_NAME} ({error:#}). Please open its containing folder manually."
+            )
+        }
+    }
 }
 
 /// One program's installed version and location, detected off the async
@@ -1081,7 +1147,7 @@ async fn detect_installed_app_off_runtime(
 ) -> Result<(Option<String>, Option<String>), String> {
     tokio::task::spawn_blocking(
         move || match crate::installer::detect_installed_app(&name) {
-            Some((path, version)) => (Some(version), Some(path)),
+            Some(program) => (program.version, Some(program.location)),
             None => (None, None),
         },
     )
@@ -1105,23 +1171,25 @@ async fn detect_apps_for_check(
                     Some(index) => index.detect(&app.name),
                     None => crate::installer::detect_installed_app(&app.name),
                 };
-                match installed {
-                    Some((path, version)) => (Some(version), Some(path)),
-                    // Obtainintosh itself is running right now, so it always
-                    // has a current version — even without a system install.
-                    // Prefer the bundle the process runs from (stays
-                    // accurate if that bundle is replaced on disk by an
-                    // update); the compiled-in version is the fallback for dev
-                    // builds outside a bundle.
-                    None if crate::updates::is_self_app(app) => {
-                        let (path, version) = match crate::installer::detect_running_bundle() {
-                            Some((path, version)) => (Some(path), version),
-                            None => (None, env!("CARGO_PKG_VERSION").to_string()),
-                        };
-                        (Some(version), path)
-                    }
-                    None => (None, None),
+                if !crate::updates::is_self_app(app) {
+                    return match installed {
+                        Some(program) => (program.version, Some(program.location)),
+                        None => (None, None),
+                    };
                 }
+
+                // Obtainintosh itself is running right now, so it always has
+                // a current version — even without a system install. Prefer
+                // the bundle the process runs from (stays accurate if that
+                // bundle is replaced on disk by an update); the compiled-in
+                // version is the fallback for dev builds outside a bundle.
+                let (version, path) =
+                    match installed.or_else(crate::installer::detect_running_bundle) {
+                        Some(program) => (program.version, Some(program.location)),
+                        None => (None, None),
+                    };
+                let version = version.unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string());
+                (Some(version), path)
             })
             .collect()
     })
@@ -1282,6 +1350,36 @@ impl Drop for PartialDownload {
             // `let _` already ignores.)
             let _ = std::fs::remove_file(&self.paths.partial);
             let _ = std::fs::remove_dir(&self.paths.directory);
+        }
+    }
+}
+
+/// Where downloads are kept: in the temporary folder, which the system clears
+/// by itself. Inside a Flatpak that folder is private, so neither the file
+/// manager nor the command that installs a download could open the file. The
+/// cache folder has the same path inside and outside.
+fn download_root() -> PathBuf {
+    let parent = if in_flatpak() {
+        dirs::cache_dir()
+    } else {
+        None
+    };
+    parent
+        .unwrap_or_else(std::env::temp_dir)
+        .join("obtainintosh-downloads")
+}
+
+/// Removes an app's downloads of other versions than `kept`. Only needed
+/// where nothing else clears the cache; failing to is no reason to fail the
+/// download that just succeeded.
+fn remove_other_downloads(root: &Path, app_key: &str, kept: &Path) {
+    let Ok(versions) = std::fs::read_dir(root.join(safe_path_component(app_key))) else {
+        return;
+    };
+    for version in versions.flatten().map(|entry| entry.path()) {
+        if !kept.starts_with(&version) {
+            log::debug!("Removing the superseded download {}", version.display());
+            let _ = std::fs::remove_dir_all(&version);
         }
     }
 }
@@ -1522,7 +1620,7 @@ async fn download_file(
 
     on_progress(0, Some(expected_size));
 
-    let cache_dir = std::env::temp_dir().join("obtainintosh-downloads");
+    let cache_dir = download_root();
     ensure_private_cache_directory(&cache_dir)?;
     let paths = download_paths(&cache_dir, app_key, version, filename)?;
     create_private_directory(&paths.directory)?;
@@ -1749,6 +1847,28 @@ mod tests {
             b"the earlier good file",
             "the earlier completed file was deleted by a failed re-download"
         );
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_new_version_replaces_the_apps_older_downloads() {
+        let root =
+            std::env::temp_dir().join(format!("obtainintosh-dl-test-{}", uuid::Uuid::new_v4()));
+        let download = |app: &str, version: &str| {
+            let paths = download_paths(&root, app, version, "tool.flatpak").unwrap();
+            create_private_directory(&paths.directory).unwrap();
+            std::fs::write(&paths.completed, b"a whole file").unwrap();
+            paths.completed
+        };
+        let older = download("app-1", "1.0");
+        let kept = download("app-1", "1.1");
+        let other_app = download("app-2", "1.0");
+
+        remove_other_downloads(&root, "app-1", &kept);
+
+        assert!(!older.exists());
+        assert!(kept.is_file());
+        assert!(other_app.is_file());
         std::fs::remove_dir_all(&root).unwrap();
     }
 

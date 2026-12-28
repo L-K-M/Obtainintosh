@@ -1,5 +1,5 @@
 import { writable } from 'svelte/store';
-import type { App, CheckOutcome, ImportSummary, SourceInput } from '$lib/types';
+import type { App, CheckOutcome, DownloadResult, ImportSummary, SourceInput } from '$lib/types';
 import { TauriService } from '$lib/tauri';
 import { getErrorMessage } from '$lib/util/errors';
 import { notifications } from './notifications';
@@ -92,18 +92,21 @@ function createAppStore() {
             }
         },
 
-        downloadAndInstall: async (appId: string) => {
+        // Resolves to the finished download for the caller to report, or null
+        // when it failed, which is reported here.
+        downloadAndInstall: async (appId: string): Promise<DownloadResult | null> => {
             update(s => ({ ...s, loading: true, error: null }));
             try {
                 const result = await TauriService.downloadAndInstall(appId);
-                notifications.add(result, 'success');
                 // Reload apps to update version status
                 const apps = await TauriService.getAllApps();
                 update(s => ({ ...s, apps, loading: false }));
+                return result;
             } catch (e) {
                 const error = getErrorMessage(e, 'Failed to install app');
                 update(s => ({ ...s, error, loading: false }));
                 notifications.add(error, 'error');
+                return null;
             }
         },
 

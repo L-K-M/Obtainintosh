@@ -1,7 +1,9 @@
 mod app_list;
 mod commands;
 mod font_file;
+mod install_guide;
 mod installer;
+mod linux_system;
 mod models;
 mod sources;
 mod storage;
@@ -193,6 +195,7 @@ pub fn run() {
             commands::check_for_updates,
             commands::download_and_install,
             commands::reveal_downloaded_file,
+            commands::get_install_guide,
             commands::get_settings,
             commands::update_settings,
             commands::export_app_list,

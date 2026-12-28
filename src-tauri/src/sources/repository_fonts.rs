@@ -112,7 +112,7 @@ impl RepositoryFonts {
     }
 
     fn pick(&self, filter: Option<&AssetFilter>) -> Result<&ReleaseAsset> {
-        if let Some(font) = find_compatible_asset(&self.files, filter) {
+        if let Some(font) = find_compatible_asset(&self.files, filter, None) {
             return Ok(font);
         }
 
@@ -141,7 +141,7 @@ impl RepositoryFonts {
             .into_iter()
             .filter(|name| {
                 let filter = AssetFilter::Program(name.clone());
-                find_compatible_asset(&self.files, Some(&filter)).is_some()
+                find_compatible_asset(&self.files, Some(&filter), None).is_some()
             })
             .collect()
     }

@@ -14,11 +14,16 @@ finish-args:
   - --device=dri
   # The app polls GitHub/Forgejo releases and downloads update assets.
   - --share=network
-  # It installs AppImages into ~/Applications and reveals downloads in the
-  # file manager, so it needs that directory; document save dialogs use the
-  # portal.
-  - --filesystem=home/Applications
-  - --filesystem=home/.local/bin
+  # It looks for installed AppImages in these folders. Dialogs to open and
+  # save files use the portal.
+  - --filesystem=home/Applications:ro
+  - --filesystem=home/.local/bin:ro
+  # Lets it run programs outside the sandbox. It does so only to ask dpkg, rpm,
+  # pacman and flatpak what is installed. Without this permission it still
+  # tracks and downloads, but sees only AppImages as installed.
+  - --talk-name=org.freedesktop.Flatpak
+  # Shows a download in the file manager.
+  - --talk-name=org.freedesktop.FileManager1
 modules:
   - name: obtainintosh
     buildsystem: simple

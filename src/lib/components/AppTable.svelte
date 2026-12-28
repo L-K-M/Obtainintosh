@@ -99,7 +99,7 @@
         if (app.current_version) {
             return 2;
         }
-        return 3;
+        return app.install_path ? 3 : 4;
     }
 
     function compareVersionStrings(leftRaw: string, rightRaw: string): number {
@@ -187,5 +187,11 @@
 
     .app-table :global(.data-view th.col-name) {
         padding-left: 49px;
+    }
+
+    /* The table hides what its cells can't hold, which cut off their help
+       balloons. */
+    .app-table :global(.data-view td:is(.col-name, .col-status, .col-actions)) {
+        overflow: visible;
     }
 </style>

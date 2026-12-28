@@ -8,16 +8,18 @@ the relevant secrets are present.
 
 Obtainintosh started as a **Mac OS X** application (an "Obtainium for OS X") and
 now also ships for Linux, so the release matrix covers macOS (`.dmg`) and
-Ubuntu/Linux (`.deb` + `.AppImage`). Each platform has backend code the other
-never compiles — AppKit system colors and the `.app` scanner on macOS
-(`objc2-app-kit`), the dpkg/AppImage detection and D-Bus reveal on Linux — so
-CI lints and tests on both runners to exercise both real targets.
+Linux (`.deb`, `.rpm`, `.AppImage` and `.flatpak`). Each platform has backend
+code the other never compiles: AppKit system colors and the `.app` scanner on
+macOS (`objc2-app-kit`), D-Bus reveal on Linux. CI therefore lints and tests on
+both runners to exercise both real targets. What Linux systems install and how
+(`linux_system.rs`, `installer/linux.rs`, `install_guide.rs`) also compiles for
+the tests on macOS.
 
 ## Workflows
 | Workflow | Trigger | Purpose |
 | --- | --- | --- |
 | `.github/workflows/ci.yml` | PRs + pushes to `main` | Type-check and build the SvelteKit frontend, then run `cargo fmt`/`clippy`/`test` on macOS and Ubuntu; build the app bundles and check that they carry the license notices. |
-| `.github/workflows/release.yml` | Pushing a `v*.*.*` tag, or manual dispatch with a `tag` input | Build the macOS Tauri `.dmg` bundles (Apple Silicon + Intel) and the Linux `.deb`/`.AppImage` bundles (x86_64), and attach them to a GitHub Release. |
+| `.github/workflows/release.yml` | Pushing a `v*.*.*` tag, or manual dispatch with a `tag` input | Build the macOS Tauri `.dmg` bundles (Apple Silicon + Intel) and the Linux `.deb`, `.rpm`, `.AppImage` and `.flatpak` packages (x86_64), and attach them to a GitHub Release. |
 
 ## Continuous integration (`ci.yml`)
 
@@ -33,13 +35,16 @@ The CI workflow has four parallel jobs:
   and `cargo test --locked`. `Swatinem/rust-cache` caches the cargo build between
   runs. The job is a matrix over `macos-latest` and `ubuntu-22.04`: each
   platform's `#[cfg(target_os = ...)]` code (AppKit system colors on macOS,
-  dpkg/AppImage detection on Linux) only compiles on its own OS, so both real
-  targets are exercised. The Ubuntu leg also runs `scripts/rust-notices.py
+  D-Bus reveal on Linux) only compiles on its own OS, so both real targets are
+  exercised. The Ubuntu leg also runs `scripts/rust-notices.py
   --check` for all three shipped targets.
 - **Bundle notices** builds the macOS `.app` and the Linux `.deb` and
   `.AppImage`, adds the AppImage's library notices
   (`scripts/appimage-notices.py`), and checks that each package carries
-  `Third-Party-Notices.txt`, `Rust-Licenses.html` and the own license.
+  `Third-Party-Notices.txt`, `Rust-Licenses.html` and the own license. The
+  Linux leg then repacks the `.deb` as an `.rpm` (`scripts/build-rpm.sh`) and
+  installs that in clean Fedora and openSUSE containers
+  (`scripts/test-rpm.sh`), which fails on a missing dependency or library.
 - **Flatpak notices** validates the AppStream metadata and runs
   `scripts/build-flatpak.sh` as the release does; the script fails unless the
   notices reach `/app/share/doc/obtainintosh/`.
@@ -49,10 +54,11 @@ commands run without `--workspace`. There is no `Cargo.toml` at the repository
 root — all cargo commands run from `src-tauri/` (the CI steps set
 `working-directory: src-tauri`).
 
-The Ubuntu jobs install the Tauri v2 Linux system packages first —
-`libwebkit2gtk-4.1-dev` (the 4.1 series; Tauri v1 projects use `-4.0-dev`
-instead) plus the usual build tools; the release workflow additionally installs
-`patchelf` for the AppImage bundler.
+The Ubuntu jobs that compile Rust first install the Tauri v2 Linux system
+packages: `libwebkit2gtk-4.1-dev` (the 4.1 series; Tauri v1 projects use
+`-4.0-dev` instead) plus the usual build tools. The jobs that build packages
+also install `patchelf` for the AppImage bundler and `rpm` for
+`scripts/build-rpm.sh`.
 
 ### Running CI checks locally
 
@@ -119,28 +125,36 @@ The workflow:
 1. **Creates a draft GitHub Release** named `Obtainintosh v1.2.3` with
    auto-generated release notes. Tags containing `-` (e.g. `v1.2.3-rc.1`) are
    marked as pre-releases.
-2. **Builds the desktop bundles** with `tauri-apps/tauri-action@v0` across a
+2. **Builds the desktop bundles** with `tauri-apps/tauri-action@v1` across a
    three-way matrix and uploads each artifact to the draft release:
    - macOS Apple Silicon (`aarch64-apple-darwin`) — `.dmg` / `.app`
    - macOS Intel (`x86_64-apple-darwin`) — `.dmg` / `.app`
    - Linux x86_64 (`x86_64-unknown-linux-gnu`, built on `ubuntu-22.04`) —
-     `.deb` / `.AppImage`
+     `.deb` / `.AppImage`, then an `.rpm` from the `.deb`
 
    The `bundle.targets` in `src-tauri/tauri.conf.json` is `"all"`; on a macOS
    runner that resolves to the `.app` and `.dmg` formats. On Linux the
    platform-specific `src-tauri/tauri.linux.conf.json` overrides it to
-   `["deb", "appimage"]` (deliberately no `.rpm` — the app itself only
-   installs from `.deb`/`.AppImage` assets, so it ships the formats it can
-   consume). The Linux leg builds on the oldest supported Ubuntu LTS runner so
-   the binaries link against a glibc old enough for the systems users run.
+   `["deb", "appimage"]`. The Linux leg builds on the oldest supported Ubuntu
+   LTS runner so the binaries link against a glibc old enough for the systems
+   users run.
+
+   Tauri can bundle an `.rpm` itself, but only with dependencies under the
+   names of one distribution. `scripts/build-rpm.sh` repacks the `.deb`
+   instead and lets `rpmbuild` find the libraries, so one package installs on
+   Fedora and openSUSE; `rpm/obtainintosh.spec` holds the rest. The package is
+   installed in clean containers of both before it is attached.
 
    Tauri's `beforeBuildCommand` generates the license notices
    (`scripts/notices.sh`) that the bundle config places in each package.
    After the upload, each leg checks them in what it built (the macOS legs
-   also inside the `.dmg`); the Linux leg first adds the notices and source
-   pointers for the Ubuntu libraries and the runtime inside the AppImage and
-   then replaces the uploaded AppImage.
-3. **Publishes the release** (flips it from draft to published) once all build
+   also inside the `.dmg`). The Linux leg first repacks the AppImage: it adds
+   the notices and source pointers for the Ubuntu libraries and the runtime,
+   and takes out libwayland-client, which has to come from the system. Then it
+   replaces the uploaded AppImage.
+3. **Builds the Flatpak** in a job of its own: `scripts/build-flatpak.sh`
+   repacks a `.deb` built on Ubuntu 24.04.
+4. **Publishes the release** (flips it from draft to published) once all build
    jobs succeed. If a build fails, the release stays a draft so nothing
    half-built is published.
 
