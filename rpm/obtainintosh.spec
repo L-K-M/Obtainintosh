@@ -21,6 +21,8 @@ cp -a %{payload}/. %{buildroot}/
 
 %files
 %{_bindir}/obtainintosh
+# The GStreamer plugin that the Tauri bundler adds to every .deb.
+%{_prefix}/lib/Obtainintosh
 %{_datadir}/applications/Obtainintosh.desktop
 %{_datadir}/icons/hicolor/*/apps/obtainintosh.png
 %{_datadir}/metainfo/ch.lkmc.obtainintosh.metainfo.xml

@@ -25,8 +25,13 @@ python3 scripts/rust-notices.py --manifest-path src-tauri/Cargo.toml "$@" \
   --out "$OUT/Rust-Crates.txt" --rust-std "$OUT/Rust-Licenses.html"
 
 # One notices file per artifact: the npm packages of the frontend build that
-# just ran, followed by the Rust crates.
-npm run --silent notices:web -- --include "$OUT/Rust-Crates.txt"
+# just ran, followed by the Rust crates. On Linux, Tauri also adds a GStreamer
+# plugin to the .deb, which links crates of its own.
+includes=(--include "$OUT/Rust-Crates.txt")
+case "${TAURI_ENV_TARGET_TRIPLE:-} $*" in
+  *-linux-*) includes+=(--include licenses/rust/gst-plugin-tauri-0.0.2-crates.txt) ;;
+esac
+npm run --silent notices:web -- "${includes[@]}"
 
 RUST_DOC="$(rustc --print sysroot)/share/doc/rust" \
 RUST_VERSION="$(rustc --version | cut -d' ' -f2)" \

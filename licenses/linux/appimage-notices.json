@@ -38,6 +38,10 @@
     {
       "path": "usr/share/glib-2.0/schemas/gschemas.compiled",
       "reason": "Generated at build time by linuxdeploy-plugin-gtk with glib-compile-schemas from the bundled schema files"
+    },
+    {
+      "path": "usr/lib/gio/modules/giomodule.cache",
+      "reason": "Generated at build time by linuxdeploy-plugin-gtk with gio-querymodules; lists the bundled GIO modules"
     }
   ],
   "files": [
@@ -54,7 +58,7 @@
     {
       "path": "apprun-hooks/linuxdeploy-plugin-gtk.sh",
       "extra": "linuxdeploy-plugin-gtk",
-      "reason": "Hook script written by linuxdeploy-plugin-gtk, which the Tauri bundler downloads from tauri-apps/linuxdeploy-plugin-gtk (master)"
+      "reason": "Hook script written by linuxdeploy-plugin-gtk, of which the Tauri CLI carries a copy"
     }
   ],
   "packages": [],
@@ -110,11 +114,11 @@
     },
     {
       "name": "linuxdeploy-plugin-gtk",
-      "version": "tauri-apps fork, master",
+      "version": "copy in the Tauri CLI",
       "license": "MIT",
-      "source_url": "https://github.com/tauri-apps/linuxdeploy-plugin-gtk",
+      "source_url": "https://github.com/tauri-apps/tauri/tree/dev/crates/tauri-bundler/src/bundle/linux/appimage",
       "license_files": ["appimage/linuxdeploy-plugin-gtk-LICENSE.txt"],
-      "reason": "LICENSE.txt from tauri-apps/linuxdeploy-plugin-gtk, the branch the Tauri bundler downloads"
+      "reason": "LICENSE.txt from tauri-apps/linuxdeploy-plugin-gtk, the fork that copy comes from"
     }
   ]
 }
