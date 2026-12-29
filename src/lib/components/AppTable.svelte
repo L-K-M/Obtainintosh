@@ -1,7 +1,7 @@
 <script lang="ts">
     import type { App } from '#lib/types.ts';
+    import { compareVersions } from '#lib/util/versions.ts';
     import AppRow from './AppRow.svelte';
-    import semver from 'semver';
     import { DataTable } from '@lkmc/system7-ui';
 
 
@@ -29,35 +29,10 @@
 
     const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 
-    function cleanVersion(v: string): string {
-        return v.replace(/^v/, '').trim();
-    }
-
     function hasUpdate(app: App): boolean {
         if (!app.current_version || !app.latest_version) return false;
 
-        const current = cleanVersion(app.current_version);
-        const latest = cleanVersion(app.latest_version);
-
-        // Try semver first
-        if (semver.valid(current) && semver.valid(latest)) {
-            return semver.gt(latest, current);
-        }
-
-        // Try coercing to semver
-        try {
-            const currentCoerced = semver.coerce(current);
-            const latestCoerced = semver.coerce(latest);
-            if (currentCoerced && latestCoerced) {
-                return semver.gt(latestCoerced, currentCoerced);
-            }
-        } catch (e) {
-            // Fall through to string comparison
-        }
-
-        // Fallback for non-semver versions: numeric-aware compare so "10.0"
-        // is newer than "9.0" (plain string compare would say otherwise)
-        return collator.compare(latest, current) > 0;
+        return compareVersions(app.latest_version, app.current_version) > 0;
     }
 
     $: sortedApps = [...apps].sort((a, b) => {
@@ -102,10 +77,8 @@
         return app.install_path ? 3 : 4;
     }
 
-    function compareVersionStrings(leftRaw: string, rightRaw: string): number {
-        const left = cleanVersion(leftRaw);
-        const right = cleanVersion(rightRaw);
-
+    /** Orders versions for sorting, with programs that have none first. */
+    function compareVersionStrings(left: string, right: string): number {
         if (!left && !right) {
             return 0;
         }
@@ -116,17 +89,7 @@
             return 1;
         }
 
-        if (semver.valid(left) && semver.valid(right)) {
-            return semver.compare(left, right);
-        }
-
-        const leftCoerced = semver.coerce(left);
-        const rightCoerced = semver.coerce(right);
-        if (leftCoerced && rightCoerced) {
-            return semver.compare(leftCoerced, rightCoerced);
-        }
-
-        return collator.compare(left, right);
+        return compareVersions(left, right);
     }
 
     function setSort(field: string) {
