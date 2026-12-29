@@ -54,3 +54,6 @@ logs
 dist/
 coverage/
 .turbo/
+
+# Local Claude Code approvals can contain secrets.
+**/.claude/settings.local.json
