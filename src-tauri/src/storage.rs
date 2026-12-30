@@ -201,7 +201,7 @@ impl Storage {
 
     /// The half of `new` that does not depend on the user's home directory, so
     /// the load and recovery paths are testable against a temporary file.
-    fn load_from_path(file_path: PathBuf) -> Result<Self> {
+    pub(crate) fn load_from_path(file_path: PathBuf) -> Result<Self> {
         // symlink_metadata rather than exists(): the check has to see the entry
         // itself, not what it might point at.
         let mut data = match fs::symlink_metadata(&file_path) {
@@ -519,7 +519,7 @@ fn already_tracked(app: &App) -> anyhow::Error {
 
 /// Whether two records still point at the same repository and program,
 /// compared the way the dedupe in `add_app` does so the two cannot disagree.
-fn same_source_identity(left: &App, right: &App) -> bool {
+pub(crate) fn same_source_identity(left: &App, right: &App) -> bool {
     left.source_type == right.source_type && tracking_key(left) == tracking_key(right)
 }
 

@@ -10,6 +10,8 @@
   or imported, and say why. Before, every check of such a program failed.
 - Tell the source of a program by the host of its address alone. A Codeberg
   repository called `gitlab-tools` was taken for a GitLab one.
+- Look up what is installed when a program is renamed. The list used to show
+  the version of the old name until the next check.
 
 ## 1.7.0 - 2026-12-28
 

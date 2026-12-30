@@ -6,7 +6,7 @@ use crate::models::{
     ReleasePrograms, Settings, SourceType, SystemColors,
 };
 use crate::sources::{AssetFilter, DownloadAuth, ForgeCredentials, ForgejoAdapter, GitHubAdapter};
-use crate::storage::{CheckOwnedUpdate, PendingResultApplication, Storage};
+use crate::storage::{same_source_identity, CheckOwnedUpdate, PendingResultApplication, Storage};
 use crate::system_colors;
 use anyhow::{Context, Result};
 use serde::Deserialize;
@@ -305,26 +305,71 @@ pub async fn update_app(
     input: SourceInput,
     state: State<'_, AppState>,
 ) -> Result<App, String> {
-    let SourceInput {
-        url,
-        name,
-        source_type,
-        username,
-        access_token,
-        asset_filter,
-    } = input;
-    let asset_filter = AssetFilter::canonicalize(asset_filter.as_deref().unwrap_or(""))?;
+    edit_app(&state.storage, &id, &input, |app| async move {
+        let detected = detect_apps_for_check(vec![app], false).await?;
+        Ok(detected.into_iter().next().unwrap_or_default())
+    })
+    .await
+}
 
-    // Get existing app
-    let mut app = state
-        .storage
-        .get_app(&id)
+/// Saves what the Edit Program dialog sent about a program. `detect_installed`
+/// finds the installed version and location of the program an entry names.
+async fn edit_app<F, Fut>(
+    storage: &Storage,
+    id: &str,
+    input: &SourceInput,
+    detect_installed: F,
+) -> Result<App, String>
+where
+    F: FnOnce(App) -> Fut,
+    Fut: std::future::Future<Output = Result<(Option<String>, Option<String>), String>>,
+{
+    let stored = stored_app(storage, id)?;
+    let edited = edited_app(&stored, input)?;
+
+    // An installed program is found by its name, so under another name it is
+    // another program, or none. A font is found by its file, which only a
+    // check learns.
+    let is_font = stored
+        .install_path
+        .as_deref()
+        .is_some_and(crate::installer::is_font_file);
+    let installed = if edited.name == stored.name || is_font {
+        None
+    } else {
+        Some(detect_installed(edited).await?)
+    };
+
+    // A check may have stored its result while the program was looked up, so
+    // the edit goes to the record as it is now.
+    let mut app = edited_app(&stored_app(storage, id)?, input)?;
+    if let Some((current_version, install_path)) = installed {
+        app.current_version = current_version;
+        app.install_path = install_path;
+    }
+
+    storage.update_app(app.clone()).map_err(|e| e.to_string())?;
+    Ok(app)
+}
+
+fn stored_app(storage: &Storage, id: &str) -> Result<App, String> {
+    storage
+        .get_app(id)
         .map_err(|e| e.to_string())?
-        .ok_or_else(|| "App not found".to_string())?;
+        .ok_or_else(|| "App not found".to_string())
+}
 
-    // Update fields
-    app.name = name;
-    if app.source_url != url || app.asset_filter != asset_filter {
+/// A record with the values of the Edit Program dialog.
+fn edited_app(stored: &App, input: &SourceInput) -> Result<App, String> {
+    let mut app = stored.clone();
+    app.name = input.name.clone();
+    app.source_url = input.url.clone();
+    app.asset_filter = AssetFilter::canonicalize(input.asset_filter.as_deref().unwrap_or(""))?;
+    // The dialog sends the source type it displayed; fall back to detection so
+    // an edit that only changed the URL still re-detects it.
+    app.source_type = resolve_source_type(input.source_type, &input.url)?;
+
+    if !same_source_identity(stored, &app) {
         // Version info from the old source is meaningless for the new one —
         // and so is any file downloaded from it, or the outcome of its last
         // check, which would otherwise keep showing a failure the edit may
@@ -334,26 +379,18 @@ pub async fn update_app(
         app.last_checked = None;
         app.last_check_attempt = None;
         app.downloaded = None;
-        app.source_url = url;
-        app.asset_filter = asset_filter;
     }
-
-    // The dialog sends the source type it displayed; fall back to detection so
-    // an edit that only changed the URL still re-detects it.
-    app.source_type = resolve_source_type(source_type, &app.source_url)?;
 
     // Credentials come from the dialog every time, so clearing a field there
     // clears the stored one too — as does retyping the app to a forge that
     // does not use them, which drops any key left over from the old type.
-    let credentials = credentials_for(app.source_type, username, access_token);
+    let credentials = credentials_for(
+        app.source_type,
+        input.username.clone(),
+        input.access_token.clone(),
+    );
     app.username = credentials.username().map(str::to_string);
     app.access_token = credentials.token().map(str::to_string);
-
-    state
-        .storage
-        .update_app(app.clone())
-        .map_err(|e| e.to_string())?;
-
     Ok(app)
 }
 
@@ -1798,6 +1835,164 @@ mod tests {
             resolve_source_type(None, "https://gitlab.com/group/tools/one"),
             Ok(SourceType::GitLab)
         );
+    }
+
+    /// A program after a successful check, with its update downloaded.
+    fn checked_app() -> App {
+        let checked_at = "2026-08-06T00:00:00Z".to_string();
+        App {
+            id: "program".to_string(),
+            name: "Program".to_string(),
+            source_type: SourceType::GitHub,
+            source_url: "https://github.com/owner/program".to_string(),
+            asset_filter: None,
+            current_version: Some("1.0.0".to_string()),
+            latest_version: Some("1.1.0".to_string()),
+            install_path: Some("/Applications/Program.app".to_string()),
+            last_checked: Some(checked_at.clone()),
+            last_check_attempt: Some(CheckAttempt::succeeded(checked_at)),
+            downloaded: Some(DownloadedRelease {
+                version: "1.1.0".to_string(),
+                path: "/tmp/Program.dmg".to_string(),
+            }),
+            username: None,
+            access_token: None,
+        }
+    }
+
+    /// What the dialog sends for `app` when nothing in it was changed.
+    fn dialog_input(app: &App) -> SourceInput {
+        SourceInput {
+            url: app.source_url.clone(),
+            name: app.name.clone(),
+            source_type: Some(app.source_type),
+            username: app.username.clone(),
+            access_token: app.access_token.clone(),
+            asset_filter: app.asset_filter.clone(),
+        }
+    }
+
+    #[test]
+    fn an_edit_keeps_what_is_known_about_the_same_source() {
+        let stored = checked_app();
+        for url in [
+            "https://github.com/owner/program",
+            "https://github.com/Owner/Program.git",
+            "github.com/owner/program/releases",
+        ] {
+            let mut input = dialog_input(&stored);
+            input.url = url.to_string();
+            input.name = "Renamed".to_string();
+
+            let app = edited_app(&stored, &input).unwrap();
+
+            assert_eq!(app.name, "Renamed");
+            assert_eq!(app.source_url, url);
+            assert_eq!(app.latest_version, stored.latest_version, "{url}");
+            assert_eq!(app.last_checked, stored.last_checked, "{url}");
+            assert_eq!(app.last_check_attempt, stored.last_check_attempt, "{url}");
+            assert_eq!(app.downloaded, stored.downloaded, "{url}");
+        }
+    }
+
+    #[test]
+    fn an_edit_to_another_source_forgets_what_the_old_one_said() {
+        let stored = checked_app();
+        let mut other_repository = dialog_input(&stored);
+        other_repository.url = "https://github.com/owner/other".to_string();
+        let mut other_program = dialog_input(&stored);
+        other_program.asset_filter = Some("seance".to_string());
+        let mut other_forge = dialog_input(&stored);
+        other_forge.source_type = Some(SourceType::Forgejo);
+
+        for input in [other_repository, other_program, other_forge] {
+            let app = edited_app(&stored, &input).unwrap();
+
+            assert_eq!(app.latest_version, None);
+            assert_eq!(app.last_checked, None);
+            assert_eq!(app.last_check_attempt, None);
+            assert_eq!(app.downloaded, None);
+        }
+    }
+
+    /// A storage in a new directory, holding `app` besides the entry every
+    /// new list starts with.
+    fn storage_holding(app: App) -> (Storage, PathBuf) {
+        let root =
+            std::env::temp_dir().join(format!("obtainintosh-edit-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&root).unwrap();
+        let storage = Storage::load_from_path(root.join("apps.json")).unwrap();
+        storage.add_app(app).unwrap();
+        (storage, root)
+    }
+
+    #[tokio::test]
+    async fn a_renamed_program_shows_what_is_installed_under_its_new_name() {
+        let stored = checked_app();
+        let (storage, root) = storage_holding(stored.clone());
+        let mut input = dialog_input(&stored);
+        input.name = "Renamed".to_string();
+
+        edit_app(&storage, "program", &input, |app| {
+            assert_eq!(app.name, "Renamed");
+            // A check of the program ends while the new name is looked up.
+            let applied = storage.apply_check_result(
+                &stored,
+                CheckOwnedUpdate {
+                    current_version: stored.current_version.clone(),
+                    install_path: stored.install_path.clone(),
+                    latest_version: Some("1.2.0".to_string()),
+                    attempt: CheckAttempt::succeeded("2026-08-07T00:00:00Z".to_string()),
+                },
+            );
+            assert_eq!(applied.unwrap(), PendingResultApplication::Applied);
+            async {
+                Ok((
+                    Some("3.0.0".to_string()),
+                    Some("/Applications/Renamed.app".to_string()),
+                ))
+            }
+        })
+        .await
+        .unwrap();
+
+        let app = storage.get_app("program").unwrap().unwrap();
+        assert_eq!(app.name, "Renamed");
+        assert_eq!(app.current_version.as_deref(), Some("3.0.0"));
+        assert_eq!(
+            app.install_path.as_deref(),
+            Some("/Applications/Renamed.app")
+        );
+        // What the check found is kept.
+        assert_eq!(app.latest_version.as_deref(), Some("1.2.0"));
+        assert_eq!(app.last_checked.as_deref(), Some("2026-08-07T00:00:00Z"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn a_program_is_looked_up_only_when_its_name_decides() {
+        let mut font = checked_app();
+        font.install_path = Some("/Library/Fonts/Program.ttf".to_string());
+        let mut renamed_font = dialog_input(&font);
+        renamed_font.name = "Renamed".to_string();
+        let program = checked_app();
+        let unchanged = dialog_input(&program);
+
+        for (stored, input) in [(font, renamed_font), (program, unchanged)] {
+            let (storage, root) = storage_holding(stored.clone());
+
+            edit_app(&storage, "program", &input, |_| async {
+                Err("looked up".to_string())
+            })
+            .await
+            .unwrap();
+
+            let app = storage.get_app("program").unwrap().unwrap();
+            assert_eq!(app.name, input.name);
+            assert_eq!(app.current_version, stored.current_version);
+            assert_eq!(app.install_path, stored.install_path);
+            let _ = std::fs::remove_dir_all(&root);
+        }
     }
 
     #[test]
