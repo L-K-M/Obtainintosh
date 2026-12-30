@@ -4,6 +4,14 @@
 
 - Keep what changes while a download runs, such as an edit or the result of a
   check. The finished download used to put the older state back.
+- Track a repository only once, however its address is written. The address of
+  its releases page, for example, counted as another repository.
+- Refuse an address that names no repository when a program is added, edited
+  or imported, and say why. Before, every check of such a program failed.
+- Tell the source of a program by the host of its address alone. A Codeberg
+  repository called `gitlab-tools` was taken for a GitLab one.
+- Look up what is installed when a program is renamed. The list used to show
+  the version of the old name until the next check.
 
 ## 1.7.0 - 2026-12-28
 
