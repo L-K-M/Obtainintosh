@@ -18,6 +18,10 @@ describe('compareVersions', () => {
         ['131.0.6778.109', 'v131.0.6778.204-1.1'],
         ['9.0', '10.0'],
         ['20261130123456789', '20261201123456789'],
+        // Semver allows no leading zeros, so only the text tells these apart.
+        ['2026.08.06', '2026.08.07'],
+        ['2026.08.06-1', '2026.08.06-2'],
+        ['1.02.3-beta', '1.02.3-rc'],
         ['nightly-a', 'nightly-b']
     ])('puts %s before %s', (older, newer) => {
         expect(order(older, newer)).toBe(-1);
@@ -28,6 +32,7 @@ describe('compareVersions', () => {
         ['1.2', '1.2.0'],
         ['1.2.3', '1.2.3.0'],
         ['v1.2.3.4', '1.2.3.4'],
+        ['v2026.08.06', '2026.08.06'],
         ['131.0.6778.204', '131.0.6778.204-1.1'],
         ['release-5.3', '5.3.0']
     ])('treats %s and %s as the same version', (left, right) => {

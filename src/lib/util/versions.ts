@@ -11,7 +11,8 @@ const DOTTED_NUMBER = /\d+(?:\.\d+)*/;
  * names the first dotted number decides, however many parts it has.
  * `semver.coerce` keeps only three of them, so Chromium-style versions such as
  * `131.0.6778.109` and `131.0.6778.204` would count as equal. Names without a
- * number compare as text.
+ * number compare as text, and so do two builds of a number that isn't semantic
+ * at all, such as `2026.08.06-1` and `2026.08.06-2`.
  */
 export function compareVersions(leftName: string, rightName: string): number {
     const left = cleanVersion(leftName);
@@ -33,7 +34,7 @@ export function compareVersions(leftName: string, rightName: string): number {
             return result;
         }
     }
-    return 0;
+    return semver.coerce(left) && semver.coerce(right) ? 0 : collator.compare(left, right);
 }
 
 function cleanVersion(version: string): string {
