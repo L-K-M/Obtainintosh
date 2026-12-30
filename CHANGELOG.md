@@ -11,6 +11,9 @@
 - Refuse an address that names no repository when a program is added, edited
   or imported, and say why. Before, every check of such a program failed. This
   includes a name that can't exist, such as `repo)` with a bracket copied along.
+- Add `https://` to an address entered without it, such as
+  `github.com/owner/repo`. Clicking the name of such a program gave an error
+  instead of opening its page.
 - Tell the source of a program by the host of its address alone. A Codeberg
   repository called `gitlab-tools` was taken for a GitLab one.
 - Look up what is installed when a program is renamed. The list used to show

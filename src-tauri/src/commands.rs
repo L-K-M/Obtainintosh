@@ -259,6 +259,7 @@ fn installed_format(app: &App) -> Option<PackageFormat> {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SourceInput {
+    #[serde(deserialize_with = "crate::sources::deserialize_with_https")]
     url: String,
     name: String,
     /// `None` leaves the forge to be detected from the URL.
@@ -1848,6 +1849,17 @@ mod tests {
             resolve_source_type(None, "https://gitlab.com/group/tools/one"),
             Ok(SourceType::GitLab)
         );
+    }
+
+    #[test]
+    fn the_dialog_accepts_an_address_without_https() {
+        let input: SourceInput = serde_json::from_value(serde_json::json!({
+            "url": "github.com/owner/program",
+            "name": "Program",
+        }))
+        .unwrap();
+
+        assert_eq!(input.url, "https://github.com/owner/program");
     }
 
     /// A program after a successful check, with its update downloaded.
