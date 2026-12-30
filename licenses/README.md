@@ -38,9 +38,10 @@ actually embeds.
 
 The Tauri bundler adds a prebuilt GStreamer plugin, `libgsttauriasset.so`, to
 the `.deb`. The app does not use it, and Tauri has no option to leave it out.
-CI compares its checksum, so an update of the Tauri CLI that brings another
-build fails until the three `gst-plugin-tauri` files match it. The bundler's
-`gst-plugin/README.md` names the release. This lists the crates it links:
+CI and the release compare it with `linux/gst-plugin-tauri.sha256`, so an update
+of the Tauri CLI that brings another build fails until that checksum and the
+three `gst-plugin-tauri` files match it. The bundler's `gst-plugin/README.md`
+names the release. This lists the crates it links:
 
 ```bash
 git clone --branch gst-plugin-tauri-v0.0.2 https://github.com/tauri-apps/tauri-gstreamer-plugin
