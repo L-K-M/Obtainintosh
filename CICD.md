@@ -155,8 +155,8 @@ The workflow:
    After the upload, each leg checks them in what it built (the macOS legs
    also inside the `.dmg`). The Linux leg first repacks the AppImage: it adds
    the notices and source pointers for the Ubuntu libraries and the runtime,
-   and takes out libwayland-client, which has to come from the system. Then it
-   replaces the uploaded AppImage.
+   and makes sure that libwayland-client, which has to come from the system, is
+   not in it. Then it replaces the uploaded AppImage.
 3. **Builds the Flatpak** in a job of its own: `scripts/build-flatpak.sh`
    repacks a `.deb` built on Ubuntu 24.04.
 4. **Publishes the release** (flips it from draft to published) once all build

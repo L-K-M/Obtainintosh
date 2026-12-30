@@ -55,10 +55,11 @@ THIN = "-" * 72
 COPYLEFT = re.compile(r"\b(A?L?GPL|GNU (Affero |Lesser |Library )?General Public License|"
                       r"MPL|Mozilla Public License|EPL|CDDL)\b")
 PLACEHOLDER = re.compile(r"\{([a-z_]+)\}")
-# From AppImage's list of libraries not to bundle, which the linuxdeploy that
-# Tauri runs does not follow here. Where the system's Mesa is newer than a
-# bundled libwayland-client, as on Fedora 45, the web view fails with "Could
-# not create default EGL display" and the window stays empty.
+# From AppImage's list of libraries not to bundle. The linuxdeploy of Tauri CLI
+# 2.11 bundled this one all the same; with 2.13 there is nothing to remove.
+# Where the system's Mesa is newer than a bundled libwayland-client, as on
+# Fedora 45, the web view fails with "Could not create default EGL display" and
+# the window stays empty.
 # https://github.com/AppImageCommunity/pkg2appimage/blob/master/excludelist
 SYSTEM_LIBRARIES = ("libwayland-client.so.0",)
 
