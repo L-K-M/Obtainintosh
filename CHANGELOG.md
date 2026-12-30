@@ -14,6 +14,8 @@
   repository called `gitlab-tools` was taken for a GitLab one.
 - Look up what is installed when a program is renamed. The list used to show
   the version of the old name until the next check.
+- Sort by the status the list shows, starting with programs whose last check
+  failed. These used to be spread over the whole list.
 
 ## 1.7.0 - 2026-12-28
 

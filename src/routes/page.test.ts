@@ -1,7 +1,7 @@
 import { fireEvent, render, waitFor } from '@testing-library/svelte';
 import { beforeEach, expect, it, vi } from 'vitest';
 import Page from './+page.svelte';
-import type { App, InstallGuide } from '#lib/types.ts';
+import type { App, CheckAttemptState, InstallGuide } from '#lib/types.ts';
 import { notifications } from '#lib/util/notifications.ts';
 import { windowFocused } from '#lib/util/windowState.ts';
 
@@ -197,4 +197,49 @@ it('offers an update that only changes the fourth number of a version', async ()
         (await findByText(name)).closest('tr')!.querySelector('.col-status')!.textContent!.trim();
     expect(await status('Old Browser')).toBe('Update Available');
     expect(await status('New Browser')).toBe('Up to Date');
+});
+
+it('sorts by the status the rows show, starting with what needs attention', async () => {
+    const attempt = (state: CheckAttemptState) => ({
+        attempted_at: '2026-12-28T10:00:00Z',
+        state,
+        message: null
+    });
+    const unchecked = { current_version: null, latest_version: null, last_checked: null };
+    const programs: Partial<App>[] = [
+        { current_version: null, install_path: null },
+        { current_version: '1.2.0' },
+        { ...unchecked },
+        // Known from an earlier check: an update, and none.
+        { last_check_attempt: attempt('failed') },
+        { latest_version: null },
+        { current_version: '1.2.0', last_check_attempt: attempt('failed') },
+        { ...unchecked, last_check_attempt: attempt('unsupported') },
+        { current_version: null },
+        {},
+        { ...unchecked, last_check_attempt: attempt('failed') },
+        { ...unchecked }
+    ];
+    native.answers = {
+        get_all_apps: programs.map((program, i) => ({ ...APP, id: `${i}`, name: `Program ${i}`, ...program }))
+    };
+    const { container, findByText, getByRole } = render(Page);
+    await findByText('Program 0');
+
+    await fireEvent.click(getByRole('button', { name: 'Sort by Status' }));
+
+    const shown = [...container.querySelectorAll('td.col-status')].map((cell) => cell.textContent!.trim());
+    expect(shown).toEqual([
+        'Check Failed (Stale)',
+        'Check Failed (Stale)',
+        'Check Failed',
+        'Unsupported',
+        'Update Available',
+        'Not Checked',
+        'Not Checked',
+        'Not Found',
+        'Up to Date',
+        'Version Unknown',
+        'Not Installed'
+    ]);
 });
