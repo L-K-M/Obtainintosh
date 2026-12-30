@@ -207,3 +207,17 @@ pub struct AppData {
     #[serde(default)]
     pub self_entry_seeded: bool,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn check_messages_are_single_line_and_bounded() {
+        let message = bounded_check_message(&format!("request\r\nfailed\t{}", "ü".repeat(300)));
+
+        assert!(message.starts_with("request failed ü"), "{message}");
+        assert!(message.ends_with("ü..."), "{message}");
+        assert_eq!(message.chars().count(), 240);
+    }
+}

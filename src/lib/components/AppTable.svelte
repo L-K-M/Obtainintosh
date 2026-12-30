@@ -64,17 +64,28 @@
         return statusRank(a) - statusRank(b);
     }
 
+    /** Groups the rows by the status `AppRow` shows, what needs attention first. */
     function statusRank(app: App): number {
-        if (hasUpdate(app)) {
-            return 0;
+        if (app.last_check_attempt?.state === 'failed') {
+            // "Check Failed (Stale)" at least has a version from before.
+            return app.latest_version ? 1 : 0;
         }
-        if (!app.latest_version) {
-            return 1;
-        }
-        if (app.current_version) {
+        if (app.last_check_attempt?.state === 'unsupported') {
             return 2;
         }
-        return app.install_path ? 3 : 4;
+        if (hasUpdate(app)) {
+            return 3;
+        }
+        if (!app.last_checked) {
+            return 4;
+        }
+        if (!app.latest_version) {
+            return 5;
+        }
+        if (app.current_version) {
+            return 6;
+        }
+        return app.install_path ? 7 : 8;
     }
 
     /** Orders versions for sorting, with programs that have none first. */

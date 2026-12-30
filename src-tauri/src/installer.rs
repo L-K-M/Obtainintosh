@@ -208,28 +208,35 @@ mod macos {
 
         #[test]
         fn indexed_matches_preserve_directory_and_exact_match_precedence() {
-            let directory = index_application_directory(
-                PathBuf::from("/Applications"),
-                [
-                    PathBuf::from("/Applications/Thing.app"),
-                    PathBuf::from("/Applications/Notes.txt"),
-                    PathBuf::from("/Applications/Other.app"),
-                ],
-            );
+            let system = PathBuf::from("/Applications");
+            let user = PathBuf::from("/Users/test/Applications");
             let index = super::InstalledAppIndex {
-                directories: vec![directory],
+                directories: vec![
+                    index_application_directory(
+                        system.clone(),
+                        [
+                            system.join("THING.app"),
+                            system.join("Thing.app"),
+                            system.join("Thing.txt"),
+                            system.join("Other.app"),
+                        ],
+                    ),
+                    index_application_directory(user.clone(), [user.join("thing.app")]),
+                ],
             };
 
-            let candidates = index.candidate_paths("Thing");
-
-            // The exact-cased path is tried first, exactly as the unindexed
-            // search did, so which bundle wins cannot change.
-            assert_eq!(candidates[0], PathBuf::from("/Applications/Thing.app"));
-            assert!(candidates.contains(&PathBuf::from("/Applications/Thing.app")));
-            // Non-.app entries are never indexed.
-            assert!(!candidates
-                .iter()
-                .any(|path| path.to_string_lossy().ends_with("Notes.txt")));
+            // The exact-cased path of each directory is tried first, exactly
+            // as the unindexed search did, so which bundle wins cannot change.
+            assert_eq!(
+                index.candidate_paths("Thing"),
+                [
+                    system.join("Thing.app"),
+                    system.join("THING.app"),
+                    system.join("Thing.app"),
+                    user.join("Thing.app"),
+                    user.join("thing.app"),
+                ]
+            );
         }
 
         #[test]

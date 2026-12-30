@@ -55,7 +55,7 @@ Move authoritative comparison out of the table UI and return `newer`, `equal`, `
 
 Also replace the self-update comparator that ignores prerelease/build suffixes; a stable `1.0.0` must be newer than `1.0.0-rc.1`.
 
-Current references: `src/lib/components/AppTable.svelte`, `src-tauri/src/sources.rs`, `src-tauri/src/updates.rs`.
+Current references: `src/lib/util/versions.ts`, `src-tauri/src/sources.rs`, `src-tauri/src/updates.rs`.
 
 ## P1: Resolver And Download Experience
 

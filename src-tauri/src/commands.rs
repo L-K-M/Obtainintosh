@@ -144,6 +144,21 @@ fn check_outcome(app: &App, state: CheckOutcomeState, message: Option<String>) -
     }
 }
 
+/// What to report when the result of a check could not be saved. If the check
+/// itself had failed, that comes first. `failure` is a bounded message, and so
+/// is the rest, so neither can push the other out.
+fn unsaved_check_message(failure: Option<&str>, error: &anyhow::Error) -> String {
+    let unsaved = bounded_check_message(&format!("Could not save the update check: {error}"));
+    match failure {
+        Some(failure) => {
+            // Takes one period only, so the dots of a shortened message stay.
+            let failure = failure.strip_suffix('.').unwrap_or(failure);
+            format!("{failure}. {unsaved}")
+        }
+        None => unsaved,
+    }
+}
+
 fn skipped_check_outcome(app: &App, application: PendingResultApplication) -> CheckOutcome {
     let message = match application {
         PendingResultApplication::AppRemoved => {
@@ -632,9 +647,7 @@ pub async fn check_for_updates(
                 outcomes.push(check_outcome(
                     &app,
                     CheckOutcomeState::Failed,
-                    Some(bounded_check_message(&format!(
-                        "Could not save the update check: {error}"
-                    ))),
+                    Some(unsaved_check_message(outcome.1.as_deref(), &error)),
                 ));
             }
         }
@@ -2054,11 +2067,58 @@ mod tests {
     }
 
     #[test]
+    fn a_check_that_could_not_be_saved_still_says_why_it_failed() {
+        let error = anyhow::anyhow!("Failed to write temp file");
+
+        assert_eq!(
+            unsaved_check_message(None, &error),
+            "Could not save the update check: Failed to write temp file"
+        );
+        for failure in ["GitHub was unavailable", "GitHub was unavailable."] {
+            assert_eq!(
+                unsaved_check_message(Some(failure), &error),
+                "GitHub was unavailable. Could not save the update check: \
+                 Failed to write temp file"
+            );
+        }
+
+        // Even the longest reason leaves room for the failed save.
+        let failure = bounded_check_message(&"a long reason ".repeat(40));
+        assert_eq!(
+            unsaved_check_message(Some(&failure), &error),
+            format!("{failure} Could not save the update check: Failed to write temp file")
+        );
+    }
+
+    #[test]
     fn download_size_must_match_exactly() {
         assert!(validate_download_size(10, 10).is_ok());
         let short = validate_download_size(9, 10).unwrap_err().to_string();
         assert!(short.contains("Downloaded 9 bytes"), "{short}");
         assert!(validate_download_size(11, 10).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn download_directories_are_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        let root =
+            std::env::temp_dir().join(format!("obtainintosh-dl-test-{}", uuid::Uuid::new_v4()));
+
+        ensure_private_cache_directory(&root).unwrap();
+        assert_eq!(mode(&root), 0o700);
+
+        // One that is there already and open to others gets closed.
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o755)).unwrap();
+        ensure_private_cache_directory(&root).unwrap();
+        let paths = download_paths(&root, "app-1", "1.0", "App.dmg").unwrap();
+        create_private_directory(&paths.directory).unwrap();
+
+        assert_eq!(mode(&root), 0o700);
+        assert_eq!(mode(paths.directory.parent().unwrap()), 0o700);
+        assert_eq!(mode(&paths.directory), 0o700);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

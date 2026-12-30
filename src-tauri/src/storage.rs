@@ -1083,6 +1083,48 @@ mod tests {
     }
 
     #[test]
+    fn failed_check_result_does_not_change_memory() {
+        let mut data = AppData::default();
+        data.apps
+            .push(test_app("existing", "https://github.com/owner/existing"));
+        let (storage, _temp_dir) = failing_storage(data);
+        let snapshot = storage.get_app("existing").unwrap().unwrap();
+
+        let error = storage
+            .apply_check_result(&snapshot, succeeded_update("2.0.0"))
+            .unwrap_err()
+            .to_string();
+
+        assert_eq!(error, "Failed to write temp file");
+        let stored = storage.get_app("existing").unwrap().unwrap();
+        assert_eq!(stored.current_version, None);
+        assert_eq!(stored.latest_version, None);
+        assert_eq!(stored.last_checked, None);
+        assert_eq!(stored.last_check_attempt, None);
+    }
+
+    #[test]
+    fn failed_download_record_does_not_change_memory() {
+        let mut data = AppData::default();
+        data.apps
+            .push(test_app("existing", "https://github.com/owner/existing"));
+        let (storage, _temp_dir) = failing_storage(data);
+        let snapshot = storage.get_app("existing").unwrap().unwrap();
+
+        let error = storage
+            .apply_download(&snapshot, finished_download(), LOOKED_UP_AT.to_string())
+            .unwrap_err()
+            .to_string();
+
+        assert_eq!(error, "Failed to write temp file");
+        let stored = storage.get_app("existing").unwrap().unwrap();
+        assert_eq!(stored.downloaded, None);
+        assert_eq!(stored.latest_version, None);
+        assert_eq!(stored.last_checked, None);
+        assert_eq!(stored.last_check_attempt, None);
+    }
+
+    #[test]
     fn failed_settings_update_does_not_change_memory() {
         let mut data = AppData::default();
         data.settings.github_token = Some("old-token".to_string());

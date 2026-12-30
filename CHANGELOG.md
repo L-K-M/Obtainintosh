@@ -9,11 +9,16 @@
 - Track a repository only once, however its address is written. The address of
   its releases page, for example, counted as another repository.
 - Refuse an address that names no repository when a program is added, edited
-  or imported, and say why. Before, every check of such a program failed.
+  or imported, and say why. Before, every check of such a program failed. This
+  includes a name that can't exist, such as `repo)` with a bracket copied along.
 - Tell the source of a program by the host of its address alone. A Codeberg
   repository called `gitlab-tools` was taken for a GitLab one.
 - Look up what is installed when a program is renamed. The list used to show
   the version of the old name until the next check.
+- Offer an update that only changes the fourth number of a version, such as
+  131.0.6778.204 after 131.0.6778.109. The list used to say "Up to Date".
+- Sort by the status the list shows, starting with programs whose last check
+  failed. These used to be spread over the whole list.
 
 ## 1.7.0 - 2026-12-28
 
