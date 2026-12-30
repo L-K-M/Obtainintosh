@@ -22,26 +22,32 @@ const PLATFORM_LABEL: &str = "macOS";
 #[cfg(not(target_os = "macos"))]
 const PLATFORM_LABEL: &str = "Linux";
 
-/// Canonical form for "is this the same repository?" comparisons: lowercased
-/// first (so `.GIT` trims like `.git`), query string and fragment dropped
-/// (like `parse_github_url` does), then stripped of a trailing slash and
-/// `.git`, with `http://` folded into `https://` and a `www.` host prefix
-/// dropped. Shared by `Storage::add_app`'s dedupe and `updates::is_self_app`
-/// so the two checks can't drift apart.
+/// Canonical form for "is this the same repository?" comparisons, so that
+/// every address the adapters read as one repository comes out the same:
+/// lowercased (so `.GIT` trims like `.git`), without a query string, fragment
+/// or credentials, with any scheme or none folded into `https://`, a `www.`
+/// host prefix and `.git` dropped, and pages below the repository
+/// (`/releases`) cut off. Shared by `Storage::add_app`'s dedupe and
+/// `updates::is_self_app` so the two checks can't drift apart.
 pub(crate) fn normalize_repo_url(url: &str) -> String {
-    let lower = url.to_ascii_lowercase();
+    let lower = url.trim().to_ascii_lowercase();
     let base = lower.split(['?', '#']).next().unwrap_or("");
-    let trimmed = base
-        .trim_end_matches('/')
-        .trim_end_matches(".git")
-        .trim_end_matches('/');
-    let rest = trimmed
-        .strip_prefix("https://")
-        .or_else(|| trimmed.strip_prefix("http://"));
-    match rest {
-        Some(rest) => format!("https://{}", rest.strip_prefix("www.").unwrap_or(rest)),
-        None => trimmed.to_string(),
-    }
+    let rest = base.split_once("://").map_or(base, |(_, rest)| rest);
+    let mut segments = rest.split('/').filter(|segment| !segment.is_empty());
+    let authority = segments.next().unwrap_or("");
+    let host = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, host)| host);
+    let host = host.strip_prefix("www.").unwrap_or(host);
+    // GitLab nests projects in groups of any depth. For the other forges the
+    // repository is `<owner>/<repo>` and the rest is a page about it.
+    let depth = if host.contains("gitlab") {
+        usize::MAX
+    } else {
+        2
+    };
+    let path = segments.take(depth).collect::<Vec<_>>().join("/");
+    format!("https://{host}/{}", path.trim_end_matches(".git"))
 }
 
 /// Shared HTTP client for API calls: connection reuse, a request timeout so a
@@ -551,7 +557,7 @@ impl GitHubAdapter {
 
     fn parse_github_url(url: &str) -> Result<(String, String)> {
         let url = url.trim();
-        let without_scheme = url.split("://").last().unwrap_or(url);
+        let without_scheme = url.split_once("://").map_or(url, |(_, rest)| rest);
         let mut parts = without_scheme.split('/').filter(|s| !s.is_empty());
 
         let host = parts.next().unwrap_or_default();
@@ -1370,16 +1376,28 @@ fn clean_version_tag(tag: &str) -> String {
 /// not picked one. Forgejo has no canonical host — an instance can be at any
 /// domain — so only the public flagship and hosts that name the software are
 /// recognised here; everything else has to be selected explicitly in the Add
-/// Program dialog.
+/// Program dialog. Only the host counts: a repository may well be called
+/// `gitlab-tools`.
 pub fn detect_source_type(url: &str) -> Option<SourceType> {
-    if url.contains("github.com") {
+    let host = url_host(url)?;
+    if host == "github.com" || host.ends_with(".github.com") {
         Some(SourceType::GitHub)
-    } else if url.contains("gitlab.com") || url.contains("gitlab") {
+    } else if host.contains("gitlab") {
         Some(SourceType::GitLab)
-    } else if url_host(url).is_some_and(|host| looks_like_forgejo_host(&host)) {
+    } else if looks_like_forgejo_host(&host) {
         Some(SourceType::Forgejo)
     } else {
         None
+    }
+}
+
+/// Fails when the adapter for `source_type` cannot read a repository from this
+/// address, with the reason. GitLab has no adapter that could tell.
+pub(crate) fn validate_repo_url(source_type: SourceType, url: &str) -> Result<()> {
+    match source_type {
+        SourceType::GitHub => GitHubAdapter::parse_github_url(url).map(drop),
+        SourceType::Forgejo => parse_forgejo_url(url).map(drop),
+        SourceType::GitLab => Ok(()),
     }
 }
 
@@ -1482,6 +1500,16 @@ mod tests {
             "http://WWW.github.com/owner/repo.Git/",
             "https://github.com/owner/repo?tab=readme",
             "https://github.com/owner/repo/#readme",
+            // The adapters also read an address without a scheme or with
+            // another one, and one copied from a page below the repository.
+            "github.com/owner/repo",
+            "www.GitHub.com/owner/repo.git",
+            "git://github.com/owner/repo.git",
+            " https://github.com/owner/repo ",
+            "HTTPS://github.com/owner/repo",
+            "https://github.com/owner/repo/releases",
+            "https://github.com/owner/repo/releases/tag/v1.0?expanded=true",
+            "https://github.com//owner/repo",
         ] {
             assert_eq!(
                 super::normalize_repo_url(url),
@@ -1490,6 +1518,34 @@ mod tests {
                 url
             );
         }
+
+        // Credentials in an address are not part of what it names.
+        assert_eq!(
+            super::normalize_repo_url("https://user:secret@git.example.internal:3000/owner/repo"),
+            "https://git.example.internal:3000/owner/repo"
+        );
+    }
+
+    #[test]
+    fn different_repositories_keep_different_addresses() {
+        let addresses = [
+            "https://github.com/owner/repo",
+            "https://github.com/owner/repo2",
+            "https://github.com/other/repo",
+            "git://github.com/owner/repo3",
+            "https://codeberg.org/owner/repo",
+            "https://git.example.org:3000/owner/repo",
+            "https://git.example.org/owner/repo",
+            // GitLab nests projects in groups.
+            "https://gitlab.com/group/tools/one",
+            "https://gitlab.com/group/tools/two",
+        ];
+        let normalized: std::collections::HashSet<String> = addresses
+            .iter()
+            .map(|url| super::normalize_repo_url(url))
+            .collect();
+
+        assert_eq!(normalized.len(), addresses.len(), "{normalized:?}");
     }
 
     #[test]
@@ -1514,6 +1570,11 @@ mod tests {
         );
         assert_eq!(
             GitHubAdapter::parse_github_url("https://github.com/owner/repo?tab=readme").unwrap(),
+            ("owner".to_string(), "repo".to_string())
+        );
+        assert_eq!(
+            GitHubAdapter::parse_github_url("https://github.com/owner/repo?from=https://a.org/b/c")
+                .unwrap(),
             ("owner".to_string(), "repo".to_string())
         );
         assert_eq!(
@@ -1636,6 +1697,31 @@ mod tests {
             // user picks Forgejo explicitly in the dialog instead.
             ("https://git.example.internal/owner/repo", None),
             ("https://example.com/downloads", None),
+            ("GitHub.com/owner/repo", Some(SourceType::GitHub)),
+            (
+                "https://www.github.com/owner/repo",
+                Some(SourceType::GitHub),
+            ),
+            (
+                "https://gitlab.example.org/owner/repo",
+                Some(SourceType::GitLab),
+            ),
+            // Only the host counts, not a repository named after a forge.
+            (
+                "https://codeberg.org/owner/gitlab-tools",
+                Some(SourceType::Forgejo),
+            ),
+            (
+                "https://forgejo.example.org/mirrors/github.com",
+                Some(SourceType::Forgejo),
+            ),
+            (
+                "https://github.com/owner/gitlab-runner",
+                Some(SourceType::GitHub),
+            ),
+            ("https://git.example.internal/owner/gitlab-tools", None),
+            ("https://github.com.example.org/owner/repo", None),
+            ("https://notgithub.com/owner/repo", None),
         ] {
             assert_eq!(detect_source_type(url), expected, "detecting {}", url);
         }

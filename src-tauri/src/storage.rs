@@ -1,4 +1,4 @@
-use crate::models::{App, AppData, CheckAttempt, CheckAttemptState, Settings};
+use crate::models::{App, AppData, CheckAttempt, CheckAttemptState, DownloadedRelease, Settings};
 use anyhow::{Context, Result};
 use std::collections::HashSet;
 use std::fs;
@@ -21,11 +21,11 @@ pub struct Storage {
     data: Mutex<AppData>,
 }
 
-/// What happened when a check result was applied. A batch check runs against a
-/// snapshot taken before the network work started, so by the time a result
-/// lands the user may have removed or edited the app. Writing anyway would
-/// resurrect a deleted program or overwrite a fresh edit with stale data, so
-/// those cases are reported rather than applied.
+/// What happened when the result of a check or a download was applied. Both run
+/// against a snapshot taken before the network work started, so by the time a
+/// result lands the user may have removed or edited the app. Writing anyway
+/// would resurrect a deleted program or overwrite a fresh edit with stale data,
+/// so those cases are reported rather than applied.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PendingResultApplication {
     Applied,
@@ -201,7 +201,7 @@ impl Storage {
 
     /// The half of `new` that does not depend on the user's home directory, so
     /// the load and recovery paths are testable against a temporary file.
-    fn load_from_path(file_path: PathBuf) -> Result<Self> {
+    pub(crate) fn load_from_path(file_path: PathBuf) -> Result<Self> {
         // symlink_metadata rather than exists(): the check has to see the entry
         // itself, not what it might point at.
         let mut data = match fs::symlink_metadata(&file_path) {
@@ -435,6 +435,46 @@ impl Storage {
         Ok(PendingResultApplication::Applied)
     }
 
+    /// Records a finished download that was started for `snapshot`: the file,
+    /// and what looking its release up at `looked_up_at` said about the latest
+    /// version. A download can take long, so everything else in the record is
+    /// left as it is by now. The file is recorded as long as the entry still
+    /// tracks the source it came from.
+    pub fn apply_download(
+        &self,
+        snapshot: &App,
+        downloaded: DownloadedRelease,
+        looked_up_at: String,
+    ) -> Result<PendingResultApplication> {
+        let mut data = self.data.lock().unwrap();
+        let Some(index) = data.apps.iter().position(|app| app.id == snapshot.id) else {
+            return Ok(PendingResultApplication::AppRemoved);
+        };
+        if !same_source_identity(&data.apps[index], snapshot) {
+            return Ok(PendingResultApplication::DependenciesChanged);
+        }
+
+        let mut proposed = data.clone();
+        let current = &mut proposed.apps[index];
+        // A check that ended since the snapshot counts as the later look. One
+        // that succeeded knows the latest version better; one that failed left
+        // the version alone, and only the failure has to stay visible.
+        if current.latest_version == snapshot.latest_version
+            && current.last_checked == snapshot.last_checked
+        {
+            current.latest_version = Some(downloaded.version.clone());
+            current.last_checked = Some(looked_up_at.clone());
+        }
+        if current.last_check_attempt == snapshot.last_check_attempt {
+            current.last_check_attempt = Some(CheckAttempt::succeeded(looked_up_at));
+        }
+        current.downloaded = Some(downloaded);
+
+        self.persist(&proposed)?;
+        *data = proposed;
+        Ok(PendingResultApplication::Applied)
+    }
+
     pub fn update_settings(&self, settings: Settings) -> Result<()> {
         let mut data = self.data.lock().unwrap();
         let mut proposed = data.clone();
@@ -479,7 +519,7 @@ fn already_tracked(app: &App) -> anyhow::Error {
 
 /// Whether two records still point at the same repository and program,
 /// compared the way the dedupe in `add_app` does so the two cannot disagree.
-fn same_source_identity(left: &App, right: &App) -> bool {
+pub(crate) fn same_source_identity(left: &App, right: &App) -> bool {
     left.source_type == right.source_type && tracking_key(left) == tracking_key(right)
 }
 
@@ -1398,6 +1438,156 @@ mod tests {
         assert_eq!(stored.latest_version, None);
     }
 
+    /// A lookup of the download's release after the checks above, and one
+    /// before them.
+    const LOOKED_UP_AT: &str = "2026-08-07T00:00:00Z";
+    const LOOKED_UP_BEFORE_CHECK: &str = "2026-08-05T00:00:00Z";
+
+    fn finished_download() -> DownloadedRelease {
+        DownloadedRelease {
+            version: "2.0.0".to_string(),
+            path: "/tmp/obtainintosh-downloads/existing/2.0.0/App.dmg".to_string(),
+        }
+    }
+
+    #[test]
+    fn a_finished_download_records_its_file_and_the_version_it_found() {
+        let (storage, _temp, snapshot) = storage_with_one_app();
+        storage
+            .apply_check_result(&snapshot, failed_update())
+            .unwrap();
+        let snapshot = storage.get_app("existing").unwrap().unwrap();
+
+        let applied = storage
+            .apply_download(&snapshot, finished_download(), LOOKED_UP_AT.to_string())
+            .unwrap();
+
+        assert_eq!(applied, PendingResultApplication::Applied);
+        let stored = storage.get_app("existing").unwrap().unwrap();
+        assert_eq!(stored.downloaded, Some(finished_download()));
+        assert_eq!(stored.latest_version.as_deref(), Some("2.0.0"));
+        assert_eq!(stored.last_checked.as_deref(), Some(LOOKED_UP_AT));
+        // The failure was older than this lookup, which worked.
+        assert_eq!(
+            stored.last_check_attempt,
+            Some(CheckAttempt::succeeded(LOOKED_UP_AT.to_string()))
+        );
+    }
+
+    #[test]
+    fn a_finished_download_keeps_an_edit_made_while_it_ran() {
+        let (storage, _temp, snapshot) = storage_with_one_app();
+        let mut edited = snapshot.clone();
+        edited.name = "Renamed".to_string();
+        // The same repository, written differently.
+        edited.source_url = "https://www.github.com/Owner/Existing.git".to_string();
+        edited.current_version = Some("1.5.0".to_string());
+        edited.install_path = Some("/Applications/Renamed.app".to_string());
+        edited.username = Some("someone".to_string());
+        edited.access_token = Some("new-key".to_string());
+        storage.update_app(edited.clone()).unwrap();
+
+        let applied = storage
+            .apply_download(&snapshot, finished_download(), LOOKED_UP_AT.to_string())
+            .unwrap();
+
+        assert_eq!(applied, PendingResultApplication::Applied);
+        let stored = storage.get_app("existing").unwrap().unwrap();
+        assert_eq!(stored.name, edited.name);
+        assert_eq!(stored.source_url, edited.source_url);
+        assert_eq!(stored.current_version, edited.current_version);
+        assert_eq!(stored.install_path, edited.install_path);
+        assert_eq!(stored.username, edited.username);
+        assert_eq!(stored.access_token, edited.access_token);
+        assert_eq!(stored.downloaded, Some(finished_download()));
+    }
+
+    #[test]
+    fn a_finished_download_does_not_undo_a_later_check() {
+        let (storage, _temp, snapshot) = storage_with_one_app();
+        storage
+            .apply_check_result(&snapshot, succeeded_update("3.0.0"))
+            .unwrap();
+        let checked = storage.get_app("existing").unwrap().unwrap();
+
+        storage
+            .apply_download(
+                &snapshot,
+                finished_download(),
+                LOOKED_UP_BEFORE_CHECK.to_string(),
+            )
+            .unwrap();
+
+        let stored = storage.get_app("existing").unwrap().unwrap();
+        assert_eq!(stored.latest_version.as_deref(), Some("3.0.0"));
+        assert_eq!(stored.last_checked, checked.last_checked);
+        assert_eq!(stored.last_check_attempt, checked.last_check_attempt);
+        assert_eq!(stored.current_version, checked.current_version);
+        // The file is there all the same.
+        assert_eq!(stored.downloaded, Some(finished_download()));
+    }
+
+    #[test]
+    fn a_finished_download_does_not_hide_a_later_failure() {
+        let (storage, _temp, snapshot) = storage_with_one_app();
+        storage
+            .apply_check_result(&snapshot, failed_update())
+            .unwrap();
+        let checked = storage.get_app("existing").unwrap().unwrap();
+
+        storage
+            .apply_download(
+                &snapshot,
+                finished_download(),
+                LOOKED_UP_BEFORE_CHECK.to_string(),
+            )
+            .unwrap();
+
+        let stored = storage.get_app("existing").unwrap().unwrap();
+        assert_eq!(stored.last_check_attempt, checked.last_check_attempt);
+        // The failed check did not learn a version, the download did.
+        assert_eq!(stored.latest_version.as_deref(), Some("2.0.0"));
+        assert_eq!(stored.downloaded, Some(finished_download()));
+    }
+
+    #[test]
+    fn a_finished_download_is_not_recorded_for_another_source() {
+        let (_, _temp, snapshot) = storage_with_one_app();
+        let mut other_repository = snapshot.clone();
+        other_repository.source_url = "https://github.com/owner/other".to_string();
+        let mut other_program = snapshot.clone();
+        other_program.asset_filter = Some("seance".to_string());
+
+        for edited in [other_repository, other_program] {
+            let (storage, _temp, snapshot) = storage_with_one_app();
+            storage.update_app(edited.clone()).unwrap();
+
+            let applied = storage
+                .apply_download(&snapshot, finished_download(), LOOKED_UP_AT.to_string())
+                .unwrap();
+
+            assert_eq!(applied, PendingResultApplication::DependenciesChanged);
+            let stored = storage.get_app("existing").unwrap().unwrap();
+            assert_eq!(stored.source_url, edited.source_url);
+            assert_eq!(stored.asset_filter, edited.asset_filter);
+            assert_eq!(stored.latest_version, None);
+            assert_eq!(stored.downloaded, None);
+        }
+    }
+
+    #[test]
+    fn a_finished_download_does_not_bring_back_a_removed_program() {
+        let (storage, _temp, snapshot) = storage_with_one_app();
+        storage.remove_app("existing").unwrap();
+
+        let applied = storage
+            .apply_download(&snapshot, finished_download(), LOOKED_UP_AT.to_string())
+            .unwrap();
+
+        assert_eq!(applied, PendingResultApplication::AppRemoved);
+        assert!(storage.get_app("existing").unwrap().is_none());
+    }
+
     fn hauntware_app(id: &str, program: Option<&str>) -> App {
         let mut app = test_app(id, "https://github.com/L-K-M/Hauntware");
         app.asset_filter = program.map(str::to_string);
@@ -1438,6 +1628,23 @@ mod tests {
             "\"seance\" from this repository is already being tracked"
         );
         assert_eq!(unfiltered, "This repository is already being tracked");
+    }
+
+    #[test]
+    fn a_repository_is_tracked_once_however_its_address_is_written() {
+        let (storage, _temp) =
+            storage_with(vec![test_app("first", "https://github.com/owner/repo")]);
+
+        for spelling in [
+            "github.com/owner/repo",
+            "https://github.com/owner/repo/releases",
+        ] {
+            let error = storage
+                .add_app(test_app("", spelling))
+                .expect_err(spelling)
+                .to_string();
+            assert_eq!(error, "This repository is already being tracked");
+        }
     }
 
     #[test]
