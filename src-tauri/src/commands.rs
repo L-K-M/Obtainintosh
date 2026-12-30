@@ -2061,6 +2061,29 @@ mod tests {
         assert!(validate_download_size(11, 10).is_err());
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn download_directories_are_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        let root =
+            std::env::temp_dir().join(format!("obtainintosh-dl-test-{}", uuid::Uuid::new_v4()));
+
+        ensure_private_cache_directory(&root).unwrap();
+        assert_eq!(mode(&root), 0o700);
+
+        // One that is there already and open to others gets closed.
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o755)).unwrap();
+        ensure_private_cache_directory(&root).unwrap();
+        let paths = download_paths(&root, "app-1", "1.0", "App.dmg").unwrap();
+        create_private_directory(&paths.directory).unwrap();
+
+        assert_eq!(mode(&root), 0o700);
+        assert_eq!(mode(paths.directory.parent().unwrap()), 0o700);
+        assert_eq!(mode(&paths.directory), 0o700);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
     #[test]
     fn an_unpublished_partial_download_cleans_up_after_itself() {
         let root =
