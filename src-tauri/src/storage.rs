@@ -436,10 +436,11 @@ impl Storage {
     }
 
     /// Records a finished download that was started for `snapshot`: the file,
-    /// and what looking its release up at `looked_up_at` said about the latest
-    /// version. A download can take long, so everything else in the record is
+    /// and its version, which the lookup at `looked_up_at` found to be the
+    /// latest. A download can take long, so everything else in the record is
     /// left as it is by now. The file is recorded as long as the entry still
-    /// tracks the source it came from.
+    /// tracks the source it came from. Only one download runs at a time, so no
+    /// newer one can have been recorded meanwhile.
     pub fn apply_download(
         &self,
         snapshot: &App,
@@ -1547,6 +1548,7 @@ mod tests {
         assert_eq!(stored.last_check_attempt, checked.last_check_attempt);
         // The failed check did not learn a version, the download did.
         assert_eq!(stored.latest_version.as_deref(), Some("2.0.0"));
+        assert_eq!(stored.last_checked.as_deref(), Some(LOOKED_UP_BEFORE_CHECK));
         assert_eq!(stored.downloaded, Some(finished_download()));
     }
 
