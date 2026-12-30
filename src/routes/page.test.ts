@@ -230,9 +230,9 @@ it('sorts by the status the rows show, starting with what needs attention', asyn
 
     const shown = [...container.querySelectorAll('td.col-status')].map((cell) => cell.textContent!.trim());
     expect(shown).toEqual([
-        'Check Failed (Stale)',
-        'Check Failed (Stale)',
         'Check Failed',
+        'Check Failed (Stale)',
+        'Check Failed (Stale)',
         'Unsupported',
         'Update Available',
         'Not Checked',
