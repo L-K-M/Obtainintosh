@@ -557,7 +557,7 @@ impl GitHubAdapter {
 
     fn parse_github_url(url: &str) -> Result<(String, String)> {
         let url = url.trim();
-        let without_scheme = url.split("://").last().unwrap_or(url);
+        let without_scheme = url.split_once("://").map_or(url, |(_, rest)| rest);
         let mut parts = without_scheme.split('/').filter(|s| !s.is_empty());
 
         let host = parts.next().unwrap_or_default();
@@ -1570,6 +1570,11 @@ mod tests {
         );
         assert_eq!(
             GitHubAdapter::parse_github_url("https://github.com/owner/repo?tab=readme").unwrap(),
+            ("owner".to_string(), "repo".to_string())
+        );
+        assert_eq!(
+            GitHubAdapter::parse_github_url("https://github.com/owner/repo?from=https://a.org/b/c")
+                .unwrap(),
             ("owner".to_string(), "repo".to_string())
         );
         assert_eq!(
