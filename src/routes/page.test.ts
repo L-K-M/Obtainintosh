@@ -183,3 +183,18 @@ it('tells an installed program without a version from a missing one', async () =
     expect(await status('Installed')).toBe('Version Unknown');
     expect(await status('Missing')).toBe('Not Installed');
 });
+
+it('offers an update that only changes the fourth number of a version', async () => {
+    native.answers = {
+        get_all_apps: [
+            { ...APP, id: 'a', name: 'Old Browser', current_version: '131.0.6778.109', latest_version: '131.0.6778.204' },
+            { ...APP, id: 'b', name: 'New Browser', current_version: '131.0.6778.204', latest_version: '131.0.6778.204' }
+        ]
+    };
+    const { findByText } = render(Page);
+
+    const status = async (name: string) =>
+        (await findByText(name)).closest('tr')!.querySelector('.col-status')!.textContent!.trim();
+    expect(await status('Old Browser')).toBe('Update Available');
+    expect(await status('New Browser')).toBe('Up to Date');
+});
