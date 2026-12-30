@@ -456,9 +456,9 @@ impl Storage {
 
         let mut proposed = data.clone();
         let current = &mut proposed.apps[index];
-        // A check that ended during the download looked later. One that
-        // succeeded knows the latest version better; one that failed left the
-        // version alone, and only the failure has to stay visible.
+        // A check that ended since the snapshot counts as the later look. One
+        // that succeeded knows the latest version better; one that failed left
+        // the version alone, and only the failure has to stay visible.
         if current.latest_version == snapshot.latest_version
             && current.last_checked == snapshot.last_checked
         {
@@ -1438,8 +1438,10 @@ mod tests {
         assert_eq!(stored.latest_version, None);
     }
 
-    /// Looked up after the checks above, unless a test says otherwise.
+    /// A lookup of the download's release after the checks above, and one
+    /// before them.
     const LOOKED_UP_AT: &str = "2026-08-07T00:00:00Z";
+    const LOOKED_UP_BEFORE_CHECK: &str = "2026-08-05T00:00:00Z";
 
     fn finished_download() -> DownloadedRelease {
         DownloadedRelease {
@@ -1509,7 +1511,11 @@ mod tests {
         let checked = storage.get_app("existing").unwrap().unwrap();
 
         storage
-            .apply_download(&snapshot, finished_download(), LOOKED_UP_AT.to_string())
+            .apply_download(
+                &snapshot,
+                finished_download(),
+                LOOKED_UP_BEFORE_CHECK.to_string(),
+            )
             .unwrap();
 
         let stored = storage.get_app("existing").unwrap().unwrap();
@@ -1530,7 +1536,11 @@ mod tests {
         let checked = storage.get_app("existing").unwrap().unwrap();
 
         storage
-            .apply_download(&snapshot, finished_download(), LOOKED_UP_AT.to_string())
+            .apply_download(
+                &snapshot,
+                finished_download(),
+                LOOKED_UP_BEFORE_CHECK.to_string(),
+            )
             .unwrap();
 
         let stored = storage.get_app("existing").unwrap().unwrap();
