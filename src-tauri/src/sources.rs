@@ -50,6 +50,23 @@ pub(crate) fn normalize_repo_url(url: &str) -> String {
     format!("https://{host}/{}", path.trim_end_matches(".git"))
 }
 
+/// Whether an account or a repository can have this name. GitHub and Forgejo
+/// allow no other characters in either, and neither `.` nor `..`, which would
+/// turn the API address into another one.
+fn is_forge_name(name: &str) -> bool {
+    !matches!(name, "" | "." | "..")
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+}
+
+/// Drops `.git` from the end of a repository name, in any case, as
+/// `normalize_repo_url` does.
+fn trim_git_suffix(name: &str) -> &str {
+    // Lowercasing ASCII letters keeps every byte position.
+    &name[..name.to_ascii_lowercase().trim_end_matches(".git").len()]
+}
+
 /// Shared HTTP client for API calls: connection reuse, a request timeout so a
 /// hung connection can't leave the UI stuck in "Checking..." forever, and the
 /// default User-Agent GitHub requires — set here once so every caller gets it.
@@ -579,9 +596,9 @@ impl GitHubAdapter {
                 .next()
                 .context("GitHub URL is missing the repository name")?,
         );
-        let repo = repo.trim_end_matches(".git").to_string();
+        let repo = trim_git_suffix(&repo).to_string();
 
-        if owner.is_empty() || repo.is_empty() {
+        if !is_forge_name(&owner) || !is_forge_name(&repo) {
             anyhow::bail!("Invalid GitHub URL: expected github.com/<owner>/<repo>");
         }
 
@@ -1007,12 +1024,12 @@ fn parse_forgejo_url(url: &str) -> Result<(String, String, String)> {
             .next()
             .context("Forgejo URL is missing the repository name")?,
     );
-    let repo = repo.trim_end_matches(".git").to_string();
+    let repo = trim_git_suffix(&repo).to_string();
 
     if host.is_empty() || !host.contains(|c: char| c.is_ascii_alphanumeric()) {
         anyhow::bail!("Invalid Forgejo URL: expected <host>/<owner>/<repo>");
     }
-    if owner.is_empty() || repo.is_empty() {
+    if !is_forge_name(&owner) || !is_forge_name(&repo) {
         anyhow::bail!("Invalid Forgejo URL: expected <host>/<owner>/<repo>");
     }
 
@@ -1569,6 +1586,10 @@ mod tests {
             ("owner".to_string(), "repo".to_string())
         );
         assert_eq!(
+            GitHubAdapter::parse_github_url("https://github.com/Owner/Repo.GIT").unwrap(),
+            ("Owner".to_string(), "Repo".to_string())
+        );
+        assert_eq!(
             GitHubAdapter::parse_github_url("https://github.com/owner/repo?tab=readme").unwrap(),
             ("owner".to_string(), "repo".to_string())
         );
@@ -1584,11 +1605,47 @@ mod tests {
     }
 
     #[test]
+    fn test_parse_github_url_accepts_unusual_names() {
+        // Not what GitHub lets you register today, but such accounts exist:
+        // managed users have an underscore, old accounts odd hyphens.
+        for (owner, repo) in [
+            ("anna_example", ".github"),
+            ("-old--name-", "repo.js"),
+            ("0", "_"),
+        ] {
+            assert_eq!(
+                GitHubAdapter::parse_github_url(&format!("https://github.com/{owner}/{repo}"))
+                    .unwrap(),
+                (owner.to_string(), repo.to_string())
+            );
+        }
+    }
+
+    #[test]
     fn test_parse_github_url_invalid() {
-        assert!(GitHubAdapter::parse_github_url("https://github.com/owner").is_err());
-        assert!(GitHubAdapter::parse_github_url("https://github.com/").is_err());
-        assert!(GitHubAdapter::parse_github_url("https://example.com/owner/repo").is_err());
-        assert!(GitHubAdapter::parse_github_url("not a url").is_err());
+        for url in [
+            "https://github.com/owner",
+            "https://github.com/",
+            "https://example.com/owner/repo",
+            "not a url",
+            // Other hosts that only look like GitHub.
+            "https://github.com.example.org/owner/repo",
+            "https://github.com@example.org/owner/repo",
+            // Copied along with what stood around it.
+            "https://github.com/owner/repo)",
+            "<https://github.com/owner/repo>",
+            "https://github.com/owner/repo, a program",
+            // These would ask GitHub's API for something else.
+            "https://github.com/owner/..",
+            "https://github.com/./repo",
+            "https://github.com/%2e%2e/repo",
+        ] {
+            assert!(
+                GitHubAdapter::parse_github_url(url).is_err(),
+                "expected error for {}",
+                url
+            );
+        }
     }
 
     #[test]
@@ -1621,6 +1678,14 @@ mod tests {
             (
                 "https://git.example.internal/owner/repo.git",
                 ("https://git.example.internal", "owner", "repo"),
+            ),
+            (
+                "https://git.example.internal/Owner/Repo.GIT",
+                ("https://git.example.internal", "Owner", "Repo"),
+            ),
+            (
+                "https://git.example.internal/a.b-c_d/.profile",
+                ("https://git.example.internal", "a.b-c_d", ".profile"),
             ),
             (
                 "https://git.example.internal/owner/repo?tab=releases",
@@ -1669,6 +1734,9 @@ mod tests {
             "not a url",
             "ftp://git.example.internal/owner/repo",
             "javascript://x/owner/repo",
+            "https://git.example.internal/owner/repo)",
+            "https://git.example.internal/owner/..",
+            "https://git.example.internal/%2e%2e/repo",
         ] {
             assert!(
                 parse_forgejo_url(url).is_err(),
