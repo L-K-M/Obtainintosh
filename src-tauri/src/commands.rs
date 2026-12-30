@@ -145,14 +145,18 @@ fn check_outcome(app: &App, state: CheckOutcomeState, message: Option<String>) -
 }
 
 /// What to report when the result of a check could not be saved. If the check
-/// itself had failed, that comes first.
+/// itself had failed, that comes first. `failure` is a bounded message, and so
+/// is the rest, so neither can push the other out.
 fn unsaved_check_message(failure: Option<&str>, error: &anyhow::Error) -> String {
-    let unsaved = format!("Could not save the update check: {error}");
-    let message = match failure {
-        Some(failure) => format!("{}. {unsaved}", failure.trim_end_matches('.')),
+    let unsaved = bounded_check_message(&format!("Could not save the update check: {error}"));
+    match failure {
+        Some(failure) => {
+            // Takes one period only, so the dots of a shortened message stay.
+            let failure = failure.strip_suffix('.').unwrap_or(failure);
+            format!("{failure}. {unsaved}")
+        }
         None => unsaved,
-    };
-    bounded_check_message(&message)
+    }
 }
 
 fn skipped_check_outcome(app: &App, application: PendingResultApplication) -> CheckOutcome {
@@ -2077,6 +2081,13 @@ mod tests {
                  Failed to write temp file"
             );
         }
+
+        // Even the longest reason leaves room for the failed save.
+        let failure = bounded_check_message(&"a long reason ".repeat(40));
+        assert_eq!(
+            unsaved_check_message(Some(&failure), &error),
+            format!("{failure} Could not save the update check: Failed to write temp file")
+        );
     }
 
     #[test]
