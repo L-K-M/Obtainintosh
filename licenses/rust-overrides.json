@@ -3,9 +3,9 @@
   "crates": [
     {
       "name": "alloc-stdlib",
-      "version": "0.2.4",
-      "files": ["rust/alloc-no-stdlib-0.2.4-LICENSE"],
-      "reason": "Crate publishes no license file; BSD-3-Clause per Cargo.toml. LICENSE copied from github.com/dropbox/rust-alloc-no-stdlib at tag 0.2.4, whose alloc-stdlib/Cargo.toml is this version"
+      "version": "0.3.0",
+      "files": ["rust/alloc-no-stdlib-0.3.0-LICENSE"],
+      "reason": "Crate publishes no license file; BSD-3-Clause per Cargo.toml. LICENSE copied from github.com/dropbox/rust-alloc-no-stdlib at tag 0.3.0, whose alloc-stdlib/Cargo.toml is this version"
     },
     {
       "name": "dlopen2",
@@ -18,12 +18,6 @@
       "version": "1.0.3",
       "files": ["rust/siphasher-1.0.4-LICENSE-MIT", "rust/siphasher-1.0.4-LICENSE-APACHE"],
       "reason": "The crate's COPYING only points to LICENSE-MIT and LICENSE-APACHE, which 1.0.3 does not publish. Texts copied from github.com/jedisct1/rust-siphash at tag 1.0.4, the first tag that has them; COPYING ships too and carries the copyright lines"
-    },
-    {
-      "name": "unic-*",
-      "version": "0.9.0",
-      "files": ["rust/rust-unic-0.9.0-LICENSE-MIT", "rust/rust-unic-0.9.0-LICENSE-APACHE"],
-      "reason": "The unic crates publish no license file; MIT/Apache-2.0 per Cargo.toml. LICENSE-MIT and LICENSE-APACHE copied from github.com/open-i18n/rust-unic at tag v0.9.0, which all of them share"
     },
     {
       "name": "objc2*",
