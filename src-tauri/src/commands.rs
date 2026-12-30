@@ -193,14 +193,18 @@ pub async fn get_all_apps(state: State<'_, AppState>) -> Result<Vec<App>, String
 /// The forge a URL belongs to: the type the user picked in the dialog, or a
 /// guess from the URL when they left it on "Detect automatically". A private
 /// Forgejo instance can be at any host, so detection alone can't be relied on.
+/// When the forge can't read a repository from the URL, that is an error here,
+/// where the user can correct it, and not only in every later check.
 fn resolve_source_type(source_type: Option<SourceType>, url: &str) -> Result<SourceType, String> {
-    source_type
+    let source_type = source_type
         .or_else(|| crate::sources::detect_source_type(url))
         .ok_or_else(|| {
             "Unsupported source URL. Pick the source type (for example Forgejo) if the \
              URL is not a github.com repository."
                 .to_string()
-        })
+        })?;
+    crate::sources::validate_repo_url(source_type, url).map_err(|error| error.to_string())?;
+    Ok(source_type)
 }
 
 /// Credentials the dialog sent, kept only for a forge that authenticates with
@@ -1766,6 +1770,34 @@ mod tests {
             Ok(SourceType::GitHub)
         );
         assert!(resolve_source_type(None, "https://git.example.internal/o/r").is_err());
+    }
+
+    #[test]
+    fn an_address_the_source_cannot_read_is_turned_away() {
+        for (source_type, url) in [
+            (None, "https://github.com/owner"),
+            (None, "git@github.com:owner/repo.git"),
+            (
+                Some(SourceType::GitHub),
+                "https://git.example.internal/owner/repo",
+            ),
+            (
+                Some(SourceType::Forgejo),
+                "https://git.example.internal/owner",
+            ),
+            (
+                Some(SourceType::Forgejo),
+                "ftp://git.example.internal/owner/repo",
+            ),
+        ] {
+            assert!(resolve_source_type(source_type, url).is_err(), "{url}");
+        }
+
+        // No adapter reads GitLab, and the checks of such a program say so.
+        assert_eq!(
+            resolve_source_type(None, "https://gitlab.com/group/tools/one"),
+            Ok(SourceType::GitLab)
+        );
     }
 
     #[test]

@@ -4,6 +4,12 @@
 
 - Keep what changes while a download runs, such as an edit or the result of a
   check. The finished download used to put the older state back.
+- Recognize a repository however its address is written, for example without
+  `https://` or as the address of its releases page, and track it only once.
+- Refuse an address that names no repository when a program is added, edited
+  or imported, and say why. Before, every check of such a program failed.
+- Tell the source of a program by the host of its address alone. A Codeberg
+  repository called `gitlab-tools` was taken for a GitLab one.
 
 ## 1.7.0 - 2026-12-28
 

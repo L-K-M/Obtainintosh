@@ -11,7 +11,7 @@
 //! tracked yet and leaves everything else alone; nothing is ever removed or
 //! overwritten by an import.
 
-use crate::models::{App, SourceType};
+use crate::models::{bounded_check_message, App, SourceType};
 use crate::sources::AssetFilter;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -196,9 +196,9 @@ pub struct ImportPlan {
 
 /// Applies the Add Program dialog's rules to each entry: a name and a URL are
 /// required, the forge is detected from the URL when the entry does not name
-/// one, and credentials are kept only for a forge that uses them. Duplicates
-/// are not decided here — that happens under the storage lock, where the
-/// answer cannot go stale.
+/// one and must be able to read a repository from it, and credentials are kept
+/// only for a forge that uses them. Duplicates are not decided here — that
+/// happens under the storage lock, where the answer cannot go stale.
 pub fn plan_import(entries: Vec<ExportedApp>) -> ImportPlan {
     let mut plan = ImportPlan::default();
     for (index, entry) in entries.into_iter().enumerate() {
@@ -251,6 +251,8 @@ fn app_from_entry(name: String, entry: ExportedApp) -> Result<App, String> {
                 bounded_excerpt(&source_url)
             )
         })?;
+    crate::sources::validate_repo_url(source_type, &source_url)
+        .map_err(|error| bounded_check_message(&error.to_string()))?;
     // Canonical, like the dialog stores it, so the duplicate check sees an
     // entry for "Seance" and one for "seance" as the same program.
     let asset_filter = AssetFilter::canonicalize(entry.asset_filter.as_deref().unwrap_or(""))?;
@@ -563,6 +565,7 @@ mod tests {
             entry("", "https://github.com/o/nameless"),
             entry("No URL", "   "),
             entry("Unknown host", "https://git.example.internal/o/unknown"),
+            entry("Owner page", "https://github.com/o"),
             entry("Codeberg", "https://codeberg.org/o/detected"),
             forgejo_with_key,
             github_with_stray_key,
@@ -614,6 +617,10 @@ mod tests {
                              entry if https://git.example.internal/o/unknown is a Forgejo \
                              instance."
                         .to_string(),
+                },
+                RejectedEntry {
+                    label: "Owner page".to_string(),
+                    reason: "GitHub URL is missing the repository name".to_string(),
                 },
             ]
         );

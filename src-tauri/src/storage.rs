@@ -1631,6 +1631,23 @@ mod tests {
     }
 
     #[test]
+    fn a_repository_is_tracked_once_however_its_address_is_written() {
+        let (storage, _temp) =
+            storage_with(vec![test_app("first", "https://github.com/owner/repo")]);
+
+        for spelling in [
+            "github.com/owner/repo",
+            "https://github.com/owner/repo/releases",
+        ] {
+            let error = storage
+                .add_app(test_app("", spelling))
+                .expect_err(spelling)
+                .to_string();
+            assert_eq!(error, "This repository is already being tracked");
+        }
+    }
+
+    #[test]
     fn an_edit_cannot_make_an_entry_track_what_another_one_does() {
         let (storage, _temp) = storage_with(vec![
             hauntware_app("seance", Some("seance")),
