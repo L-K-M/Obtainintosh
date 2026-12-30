@@ -1021,6 +1021,7 @@ pub async fn download_and_install(
             return Err("GitLab support not yet implemented".to_string());
         }
     };
+    let looked_up_at = chrono::Utc::now().to_rfc3339();
 
     log::info!(
         "Downloading {} from {}",
@@ -1080,11 +1081,28 @@ pub async fn download_and_install(
         remove_other_downloads(&download_root(), &app.id, &download_path);
     }
 
+    // Record what the cache now holds, so the UI can offer "show it in the
+    // file manager" instead of a download button for this version.
+    let recorded = state.storage.apply_download(
+        &app,
+        DownloadedRelease {
+            version: release.version.clone(),
+            path: download_path.to_string_lossy().into_owned(),
+        },
+        looked_up_at,
+    );
+    let unlisted = unlisted_download_reason(&app, recorded);
+
     // Installing takes special privileges, so that part is the user's. On
     // Linux it also depends on the distribution and the format, and the
-    // frontend shows how; on macOS the file is revealed in Finder.
-    let guide = install_guide(&app, &download_path).await;
-    let message = if guide.is_some() {
+    // frontend shows how; on macOS the file is revealed in Finder. A file the
+    // list does not lead to is revealed everywhere, because the guide's
+    // buttons go through the list.
+    let guide = match unlisted {
+        Some(_) => None,
+        None => install_guide(&app, &download_path).await,
+    };
+    let mut message = if guide.is_some() {
         format!(
             "Downloaded {}. Click its folder button to see how to install it.",
             release.file_name
@@ -1096,26 +1114,38 @@ pub async fn download_and_install(
             reveal_message(&download_path).await
         )
     };
-
-    // Update app to mark that we've downloaded the latest version
-    let mut updated_app = app;
-    updated_app.last_checked = Some(chrono::Utc::now().to_rfc3339());
-    // Downloading can happen before the first update check, so record the
-    // release we just fetched — otherwise a successful download still shows
-    // the latest version as unknown.
-    updated_app.latest_version = Some(release.version.clone());
-    // Remember what the cache now holds, so the UI can offer "show it in the
-    // file manager" instead of a download button for this version.
-    updated_app.downloaded = Some(DownloadedRelease {
-        version: release.version.clone(),
-        path: download_path.to_string_lossy().into_owned(),
-    });
-    state
-        .storage
-        .update_app(updated_app)
-        .map_err(|e| e.to_string())?;
+    if let Some(reason) = unlisted {
+        message.push_str("\n\n");
+        message.push_str(&reason);
+    }
 
     Ok(DownloadResult { message, guide })
+}
+
+/// Why the list does not show a finished download, for the message about it.
+/// None when it does.
+fn unlisted_download_reason(
+    app: &App,
+    recorded: Result<PendingResultApplication>,
+) -> Option<String> {
+    match recorded {
+        Ok(PendingResultApplication::Applied) => None,
+        Ok(PendingResultApplication::AppRemoved) => {
+            Some("The program was removed from the list during the download.".to_string())
+        }
+        Ok(PendingResultApplication::DependenciesChanged) => Some(
+            "The program was changed to another source during the download, so the list doesn't \
+             show this file."
+                .to_string(),
+        ),
+        Err(error) => {
+            log::error!("Failed to record the download of {}: {error:#}", app.name);
+            Some(format!(
+                "The list doesn't show this file, because it could not be saved: {}",
+                bounded_check_message(&error.to_string())
+            ))
+        }
+    }
 }
 
 /// Reveals a finished download and says how that went. The message has to

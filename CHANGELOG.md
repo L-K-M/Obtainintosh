@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Keep what changes while a download runs, such as an edit or the result of a
+  check. The finished download used to put the older state back.
+
 ## 1.7.0 - 2026-12-28
 
 - Linux: pick the release file that suits the distribution. Besides `.deb`
