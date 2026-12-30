@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 1.7.1 - 2026-12-30
+
+1.7.0 was never published, so everything listed under it is new here as well.
 
 - Linux: the AppImage runs natively on Wayland. It used to go through
   XWayland there.
