@@ -144,6 +144,17 @@ fn check_outcome(app: &App, state: CheckOutcomeState, message: Option<String>) -
     }
 }
 
+/// What to report when the result of a check could not be saved. If the check
+/// itself had failed, that comes first.
+fn unsaved_check_message(failure: Option<&str>, error: &anyhow::Error) -> String {
+    let unsaved = format!("Could not save the update check: {error}");
+    let message = match failure {
+        Some(failure) => format!("{}. {unsaved}", failure.trim_end_matches('.')),
+        None => unsaved,
+    };
+    bounded_check_message(&message)
+}
+
 fn skipped_check_outcome(app: &App, application: PendingResultApplication) -> CheckOutcome {
     let message = match application {
         PendingResultApplication::AppRemoved => {
@@ -632,9 +643,7 @@ pub async fn check_for_updates(
                 outcomes.push(check_outcome(
                     &app,
                     CheckOutcomeState::Failed,
-                    Some(bounded_check_message(&format!(
-                        "Could not save the update check: {error}"
-                    ))),
+                    Some(unsaved_check_message(outcome.1.as_deref(), &error)),
                 ));
             }
         }
@@ -2051,6 +2060,23 @@ mod tests {
         assert_eq!(paths.completed, paths.directory.join("passwd"));
         assert_eq!(paths.completed.parent(), Some(paths.directory.as_path()));
         assert!(download_paths(root, "app-1", "1.0", "..").is_err());
+    }
+
+    #[test]
+    fn a_check_that_could_not_be_saved_still_says_why_it_failed() {
+        let error = anyhow::anyhow!("Failed to write temp file");
+
+        assert_eq!(
+            unsaved_check_message(None, &error),
+            "Could not save the update check: Failed to write temp file"
+        );
+        for failure in ["GitHub was unavailable", "GitHub was unavailable."] {
+            assert_eq!(
+                unsaved_check_message(Some(failure), &error),
+                "GitHub was unavailable. Could not save the update check: \
+                 Failed to write temp file"
+            );
+        }
     }
 
     #[test]
