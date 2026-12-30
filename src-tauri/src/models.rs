@@ -77,6 +77,7 @@ pub struct App {
     pub id: String,
     pub name: String,
     pub source_type: SourceType,
+    #[serde(deserialize_with = "crate::sources::deserialize_with_https")]
     pub source_url: String,
     /// Which program of the repository's releases this entry tracks, in the
     /// canonical form of `sources::AssetFilter` (`seance`, `*-gtk4-*`). `None`

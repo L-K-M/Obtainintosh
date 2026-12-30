@@ -57,6 +57,7 @@ pub struct ExportedApp {
     /// automatically" does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_type: Option<SourceType>,
+    #[serde(deserialize_with = "crate::sources::deserialize_with_https")]
     pub source_url: String,
     /// The program of a multi-program release the entry tracks; absent for
     /// the usual repository with one program per release.
@@ -544,6 +545,23 @@ mod tests {
         assert_eq!(entries.len(), 2);
         assert_eq!(entries[0].source_type, None);
         assert_eq!(entries[1].access_token.as_deref(), Some("key-b"));
+    }
+
+    #[test]
+    fn an_imported_address_without_https_gets_it() {
+        let document = r#"{
+            "format": "obtainintosh-app-list",
+            "format_version": 1,
+            "apps": [
+                {"name": "A", "source_url": " github.com/o/a "},
+                {"name": "B", "source_url": " "}
+            ]
+        }"#;
+
+        let plan = plan_import(parse(document).unwrap());
+
+        assert_eq!(plan.apps[0].source_url, "https://github.com/o/a");
+        assert_eq!(plan.rejected[0].reason, "The repository URL is empty");
     }
 
     #[test]

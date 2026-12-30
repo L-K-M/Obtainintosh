@@ -1176,6 +1176,20 @@ mod tests {
     }
 
     #[test]
+    fn a_stored_address_without_https_gets_it() {
+        let temp_dir = TestDir::new();
+        let file_path = temp_dir.path().join("apps.json");
+        let mut data = AppData::default();
+        data.apps.push(test_app("typed", "github.com/owner/typed"));
+        fs::write(&file_path, serde_json::to_vec(&data).unwrap()).unwrap();
+
+        let storage = Storage::load_from_path(file_path).unwrap();
+
+        let app = storage.get_app("typed").unwrap().unwrap();
+        assert_eq!(app.source_url, "https://github.com/owner/typed");
+    }
+
+    #[test]
     fn malformed_json_is_backed_up_before_recovery() {
         let temp_dir = TestDir::new();
         let file_path = temp_dir.path().join("apps.json");

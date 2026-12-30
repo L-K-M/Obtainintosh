@@ -50,6 +50,28 @@ pub(crate) fn normalize_repo_url(url: &str) -> String {
     format!("https://{host}/{}", path.trim_end_matches(".git"))
 }
 
+/// An address with `https://` in front when it names no scheme. The adapters
+/// read it that way, but a browser needs it spelled out.
+fn with_https(url: &str) -> String {
+    let url = url.trim();
+    if url.is_empty() || url.contains("://") {
+        return url.to_string();
+    }
+    format!("https://{}", url.trim_start_matches('/'))
+}
+
+/// `with_https` for serde, on every field an address comes in through: the
+/// dialog's, an imported list's, and the data file's, where earlier versions
+/// stored it as typed.
+pub(crate) fn deserialize_with_https<'de, D>(
+    deserializer: D,
+) -> std::result::Result<String, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    String::deserialize(deserializer).map(|url| with_https(&url))
+}
+
 /// Whether an account or a repository can have this name. GitHub and Forgejo
 /// allow no other characters in either, and neither `.` nor `..`, which would
 /// turn the API address into another one.
@@ -1054,13 +1076,7 @@ fn forgejo_error(status: reqwest::StatusCode) -> String {
 /// its own asset URLs.
 fn same_origin(a: &str, b: &str) -> bool {
     fn origin(url: &str) -> Option<(String, String, Option<u16>)> {
-        let url = url.trim();
-        let absolute = if url.contains("://") {
-            url.to_string()
-        } else {
-            format!("https://{}", url)
-        };
-        let parsed = reqwest::Url::parse(&absolute).ok()?;
+        let parsed = reqwest::Url::parse(&with_https(url)).ok()?;
         Some((
             parsed.scheme().to_ascii_lowercase(),
             parsed.host_str()?.to_ascii_lowercase(),
@@ -1541,6 +1557,32 @@ mod tests {
             super::normalize_repo_url("https://user:secret@git.example.internal:3000/owner/repo"),
             "https://git.example.internal:3000/owner/repo"
         );
+    }
+
+    #[test]
+    fn https_is_added_only_to_an_address_without_a_scheme() {
+        for (url, expected) in [
+            ("github.com/owner/repo", "https://github.com/owner/repo"),
+            (
+                " git.example.org:3000/owner/repo ",
+                "https://git.example.org:3000/owner/repo",
+            ),
+            (
+                "https://github.com/owner/repo",
+                "https://github.com/owner/repo",
+            ),
+            // As a web page may write its links.
+            ("//github.com/owner/repo", "https://github.com/owner/repo"),
+            // An instance without a certificate stays reachable.
+            (
+                "http://192.168.1.10:3000/owner/repo",
+                "http://192.168.1.10:3000/owner/repo",
+            ),
+            // A blank address stays blank, for the import to refuse it.
+            (" ", ""),
+        ] {
+            assert_eq!(with_https(url), expected, "{url}");
+        }
     }
 
     #[test]
