@@ -213,6 +213,12 @@ jobs:
             grep -q '^tauri ' "$root/$doc/Third-Party-Notices.txt"
             grep -q 'Geneva 9.1' "$root/$doc/Third-Party-Notices.txt"
           done
+          # Tauri puts a prebuilt GStreamer plugin into the .deb. Its notices are
+          # written for one build of it, so another one has to fail here.
+          grep -q '^Files: usr/lib/Obtainintosh/gstreamer-1.0/libgsttauriasset.so$' "$tmp/deb/$doc/copyright"
+          grep -q '^gstreamer-base ' "$tmp/deb/$doc/Third-Party-Notices.txt"
+          (cd "$tmp/deb" && sha256sum --check --quiet "$GITHUB_WORKSPACE/licenses/linux/gst-plugin-tauri.sha256") ||
+            { echo "::error::Tauri ships another build of its GStreamer plugin: update its notices, see licenses/README.md"; exit 1; }
           # The AppImage also carries its Ubuntu libraries' and runtime's notices.
           test -s "$tmp/squashfs-root/$doc/SOURCES.txt"
           test -s "$tmp/squashfs-root/usr/share/doc/libglib2.0-0/copyright"

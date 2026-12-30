@@ -41,6 +41,19 @@
       },
       "embedded_in": ["usr/bin/obtainintosh"],
       "comment": "The full notices, including those of std's own dependencies, are in Rust-Licenses.html next to this file."
+    },
+    {
+      "name": "GStreamer plugin for Tauri's asset protocol",
+      "version": "0.0.2",
+      "license": "MIT OR Apache-2.0",
+      "copyright": ["2017 - Present Tauri Apps Contributors"],
+      "source_url": "https://github.com/tauri-apps/tauri-gstreamer-plugin/tree/gst-plugin-tauri-v0.0.2",
+      "license_files": {
+        "MIT": ["../rust/gst-plugin-tauri-0.0.2-LICENSE-MIT"],
+        "Apache-2.0": ["../rust/gst-plugin-tauri-0.0.2-LICENSE-APACHE-2.0"]
+      },
+      "files": ["usr/lib/Obtainintosh/gstreamer-1.0/libgsttauriasset.so"],
+      "comment": "The Tauri bundler adds it to every .deb, from which the .rpm and the Flatpak are made; the AppImage has none. The Rust crates it links are listed in Third-Party-Notices.txt, next to this file."
     }
   ]
 }

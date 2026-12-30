@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Linux: the AppImage runs natively on Wayland. It used to go through
+  XWayland there.
 - Keep what changes while a download runs, such as an edit or the result of a
   check. The finished download used to put the older state back.
 - Track a repository only once, however its address is written. The address of
