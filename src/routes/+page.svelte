@@ -265,6 +265,15 @@
         }
     }
 
+    async function installDownload(modal: InstallModal) {
+        try {
+            await TauriService.installDownload(modal.appId, modal.guide);
+        } finally {
+            // Refresh both an installed version and a vanished cache entry.
+            await appStore.loadApps();
+        }
+    }
+
     async function handleOpenUrl(url: string) {
         try {
             await openUrl(url);
@@ -394,6 +403,8 @@
         {@const modal = activeModal}
         <InstallGuideDialog
             guide={modal.guide}
+            sourceUrl={apps.find(app => app.id === modal.appId)?.source_url}
+            oninstall={() => installDownload(modal)}
             onreveal={() => appStore.revealDownload(modal.appId)}
             onclose={() => closeModal(modal)}
         />

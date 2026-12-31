@@ -196,6 +196,7 @@ pub fn run() {
             commands::download_and_install,
             commands::reveal_downloaded_file,
             commands::get_install_guide,
+            commands::install_download,
             commands::get_settings,
             commands::update_settings,
             commands::export_app_list,

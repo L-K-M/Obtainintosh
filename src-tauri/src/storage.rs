@@ -413,6 +413,8 @@ impl Storage {
         if current.name != snapshot.name
             || !same_source_identity(current, snapshot)
             || !same_check_metadata(current, snapshot)
+            || current.current_version != snapshot.current_version
+            || current.install_path != snapshot.install_path
         {
             return Ok(PendingResultApplication::DependenciesChanged);
         }
@@ -433,6 +435,31 @@ impl Storage {
         self.persist(&proposed)?;
         *data = proposed;
         Ok(PendingResultApplication::Applied)
+    }
+
+    /// An installation changes local state only. Keep any release information
+    /// and edits that landed while the package manager was running.
+    pub fn apply_install(
+        &self,
+        snapshot: &App,
+        installed: crate::installer::InstalledProgram,
+    ) -> Result<()> {
+        let mut data = self.data.lock().unwrap();
+        let mut proposed = data.clone();
+        let Some(current) = proposed.apps.iter_mut().find(|app| app.id == snapshot.id) else {
+            return Ok(());
+        };
+        if current.name != snapshot.name
+            || !same_source_identity(current, snapshot)
+            || current.downloaded != snapshot.downloaded
+        {
+            return Ok(());
+        }
+        current.current_version = installed.version;
+        current.install_path = Some(installed.location);
+        self.persist(&proposed)?;
+        *data = proposed;
+        Ok(())
     }
 
     /// Records a finished download that was started for `snapshot`: the file,
@@ -1505,6 +1532,39 @@ mod tests {
             version: "2.0.0".to_string(),
             path: "/tmp/obtainintosh-downloads/existing/2.0.0/App.dmg".to_string(),
         }
+    }
+
+    #[test]
+    fn installation_refreshes_only_local_state_and_rejects_a_stale_check() {
+        let (storage, _temp, snapshot) = storage_with_one_app();
+        storage
+            .apply_download(&snapshot, finished_download(), LOOKED_UP_AT.into())
+            .unwrap();
+        let snapshot = storage.get_app("existing").unwrap().unwrap();
+        let installed = crate::installer::InstalledProgram {
+            version: Some("2.0".into()),
+            location: "deb:tool".into(),
+        };
+        storage.apply_install(&snapshot, installed.clone()).unwrap();
+        let applied = storage
+            .apply_check_result(&snapshot, succeeded_update("3.0.0"))
+            .unwrap();
+        assert_eq!(applied, PendingResultApplication::DependenciesChanged);
+        let stored = storage.get_app("existing").unwrap().unwrap();
+        assert_eq!(stored.current_version, installed.version);
+        assert_eq!(stored.install_path.as_deref(), Some("deb:tool"));
+        assert_eq!(stored.latest_version, snapshot.latest_version);
+        assert_eq!(stored.last_check_attempt, snapshot.last_check_attempt);
+        assert_eq!(stored.downloaded, snapshot.downloaded);
+
+        let mut renamed = snapshot.clone();
+        renamed.name = "Other".into();
+        storage.update_app(renamed.clone()).unwrap();
+        storage.apply_install(&snapshot, installed).unwrap();
+        assert_eq!(
+            storage.get_app("existing").unwrap().unwrap().install_path,
+            renamed.install_path
+        );
     }
 
     #[test]

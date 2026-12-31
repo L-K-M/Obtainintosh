@@ -3,12 +3,12 @@
 > [!IMPORTANT]
 > LLM disclosure: This codebase was written with substantial help from large language models: AI coding agents working from the [`AGENTS.md`](AGENTS.md) brief in this repo.
 
-Obtainintosh is a desktop app for macOS and Linux that tracks applications and fonts distributed through GitHub or Forgejo releases. It compares releases with what is installed: `.app` bundles in `/Applications` or `~/Applications` on macOS; dpkg, rpm and pacman packages, Flatpaks and AppImages on Linux; fonts in the font folders on both. It downloads the release asset that suits the computer it runs on, then reveals the file in Finder on macOS or shows how to install it on Linux.
+Obtainintosh is a desktop app for macOS and Linux that tracks applications and fonts distributed through GitHub or Forgejo releases. It compares releases with what is installed: `.app` bundles in `/Applications` or `~/Applications` on macOS; dpkg, rpm and pacman packages, Flatpaks and AppImages on Linux; fonts in the font folders on both. It downloads the release asset that suits the computer it runs on, then reveals the file in Finder on macOS or offers to install it on Linux.
 
 Obtainintosh currently supports GitHub repositories and Forgejo instances, including private instances that require a username and an application key. GitLab and arbitrary download pages are not supported.
 
 > [!IMPORTANT]
-> Obtainintosh does not install or replace applications. It downloads release files; you must inspect and install them yourself.
+> Only install releases from sources you trust. Linux packages can run code with administrator privileges.
 
 **Latest release:** v<!-- version -->1.7.1<!-- /version --> | [Download from GitHub Releases](https://github.com/L-K-M/Obtainintosh/releases/latest)
 
@@ -46,7 +46,7 @@ On Linux, open the [latest GitHub Release](https://github.com/L-K-M/Obtainintosh
 
 The Flatpak's GNOME runtime comes from Flathub, so [set up Flathub](https://flathub.org/setup) first if your distribution has not. An AppImage runs from anywhere once it is executable; in `~/Applications` Obtainintosh also finds it as an installed program.
 
-To see which programs are installed, the Flatpak asks the package tools outside its sandbox. The permission for that (`org.freedesktop.Flatpak`) would allow it to run any program. If you would rather not grant it, use another package, or take the permission away with `flatpak override --user --no-talk-name=org.freedesktop.Flatpak ch.lkmc.obtainintosh`; the Flatpak then sees only AppImages as installed.
+To see which programs are installed and to install downloads, the Flatpak asks the package tools outside its sandbox. The permission for that (`org.freedesktop.Flatpak`) would allow it to run any program. If you would rather not grant it, use another package, or take the permission away with `flatpak override --user --no-talk-name=org.freedesktop.Flatpak ch.lkmc.obtainintosh`. The Flatpak then sees only AppImages as installed and cannot install downloads.
 
 ## Use Obtainintosh
 
@@ -56,7 +56,9 @@ To see which programs are installed, the Flatpak asks the package tools outside 
 4. Leave **Source** on *Detect automatically* for a `github.com` repository, and choose *Forgejo* for an instance whose address does not identify the software. See [Forgejo instances](#forgejo-instances).
 5. Check for updates. Obtainintosh also checks tracked applications when it starts.
 6. Download an available update. Obtainintosh saves the asset to a temporary directory. If the latest version's file is already there, a folder button takes the place of the download button and leads to that file; the download button returns once a newer version is released or the file is cleared from the temporary directory.
-7. Install the downloaded file. On macOS, Obtainintosh reveals it in Finder; open it there. On Linux, a dialog names the terminal command that installs it on your distribution, for example `sudo dnf install` for an `.rpm` on Fedora. **Copy** copies it. **Show File** leads to the file, for example to open it in a graphical installer. For an archive or a font, the dialog says what to do with the file instead.
+7. On macOS, open the downloaded file in Finder. On Linux, choose **Install** after the download or use the folder button to return to it later. **Show File** opens the file manager for manual installation, including fonts and archives.
+
+On Linux, Obtainintosh runs your package manager for `.deb`, `.rpm` and pacman packages. If administrator access is required, Linux handles authorization through `pkexec` or the package manager. Obtainintosh never receives your password. The package manager can refuse unsigned packages. Flatpak bundles use the existing installation or the system installation for a new program. Obtainintosh copies AppImages next to the installed version or into `~/Applications` and makes them executable.
 
 Obtainintosh reads the latest published release. If a repository has no normal latest release, it can fall back to the newest non-draft release, including a prerelease.
 

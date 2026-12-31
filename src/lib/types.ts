@@ -33,10 +33,12 @@ export interface InstallGuide {
   fileName: string;
   /** null for a font. */
   format: PackageFormat | null;
-  /** The terminal command that installs the file, or null when it has none. */
-  command: string | null;
-  /** The program appears after a restart. */
-  needsRestart: boolean;
+  version: string;
+  installer:
+    | { kind: 'apt' | 'dnf' | 'zypper' | 'pacman' }
+    | { kind: 'ostree'; target: string | null }
+    | { kind: 'flatpak' | 'appimage'; target: string }
+    | null;
   /** Flatpak itself is missing. */
   needsFlatpak: boolean;
   /** The format the program is installed in, when it is another one. */

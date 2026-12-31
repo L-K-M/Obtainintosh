@@ -42,12 +42,13 @@ export class TauriService {
         return await invoke('download_and_install', { appId });
     }
 
-    /**
-     * How to install the file an earlier download left; null when that is not
-     * the user's to know (macOS) or the file is gone.
-     */
+    /** The Linux install dialog for an earlier download that is still on disk. */
     static async getInstallGuide(appId: string): Promise<InstallGuide | null> {
         return await invoke('get_install_guide', { appId });
+    }
+
+    static async installDownload(appId: string, { version, fileName }: InstallGuide): Promise<void> {
+        await invoke('install_download', { appId, version, fileName });
     }
 
     static async revealDownloadedFile(appId: string): Promise<string> {
