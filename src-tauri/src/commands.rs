@@ -18,7 +18,7 @@ use tauri_plugin_dialog::{DialogExt, FileDialogBuilder, FilePath};
 
 pub struct AppState {
     pub storage: Arc<Storage>,
-    /// The one download allowed at a time, described for the error message.
+    /// The download or installation currently using the download cache.
     pub active_download: Arc<Mutex<Option<String>>>,
 }
 
@@ -39,8 +39,8 @@ const FILE_MANAGER_NAME: &str = "Finder";
 #[cfg(not(target_os = "macos"))]
 const FILE_MANAGER_NAME: &str = "the file manager";
 
-/// Holds the single global download slot for as long as it is alive, so a
-/// second download — for any app — is refused rather than racing the first.
+/// Serializes downloads and installs so a file cannot be replaced or
+/// evicted while the package manager is reading it.
 /// Released on drop, which covers the error and early-return paths too.
 ///
 /// The limit is global rather than per-app because the frontend has exactly one
@@ -60,7 +60,7 @@ impl InFlightDownloadGuard {
         let mut active = lock_active_download(&active_download);
         if let Some(active_operation) = active.as_deref() {
             return Err(format!(
-                "A download for {active_operation} is already in progress; wait for it to finish before starting another"
+                "{active_operation} is already in progress. Wait for it to finish."
             ));
         }
         *active = Some(operation.to_string());
@@ -990,15 +990,14 @@ pub struct DownloadResult {
 
 /// How to install a download. The answer depends on the distribution, which
 /// the first call asks the system for, so it runs off the async runtime.
-async fn install_guide(app: &App, file: &Path) -> Option<InstallGuide> {
-    if cfg!(target_os = "macos") {
+async fn install_guide(app: &App, download: DownloadedRelease) -> Option<InstallGuide> {
+    if !cfg!(target_os = "linux") {
         return None;
     }
 
-    let file = file.to_path_buf();
     let installed_at = app.install_path.clone();
     tokio::task::spawn_blocking(move || {
-        InstallGuide::new(LinuxSystem::current(), &file, installed_at.as_deref())
+        InstallGuide::new(LinuxSystem::current(), &download, installed_at.as_deref())
     })
     .await
     .map_err(|error| log::warn!("Could not work out how to install the download: {error}"))
@@ -1019,10 +1018,97 @@ pub async fn get_install_guide(
         .ok_or_else(|| "App not found".to_string())?;
     match &app.downloaded {
         Some(downloaded) if Path::new(&downloaded.path).is_file() => {
-            Ok(install_guide(&app, Path::new(&downloaded.path)).await)
+            Ok(install_guide(&app, downloaded.clone()).await)
         }
         _ => Ok(None),
     }
+}
+
+/// The dialog confirms a particular release. Neither a command nor a path
+/// supplied by the webview can become the installer input.
+#[tauri::command]
+pub async fn install_download(
+    app_id: String,
+    version: String,
+    file_name: String,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    if !cfg!(target_os = "linux") {
+        return Err("Installing downloads is only supported on Linux.".into());
+    }
+
+    let storage = Arc::clone(&state.storage);
+    let slot = Arc::clone(&state.active_download);
+    tokio::task::spawn_blocking(move || {
+        let _guard = InFlightDownloadGuard::acquire("An installation", slot)?;
+        let app = stored_app(&storage, &app_id)?;
+        let download = confirmed_download(&app, &download_root(), &version, &file_name)?;
+        let guide = InstallGuide::new(
+            LinuxSystem::current(),
+            download,
+            app.install_path.as_deref(),
+        );
+        guide.install(Path::new(&download.path))?;
+
+        // Re-read the local inventory, without a forge request or assuming
+        // the release tag is the installed version (especially on rpm-ostree).
+        if let Some(installed) = crate::installer::detect_installed_app(&app.name) {
+            if let Err(error) = storage.apply_install(&app, installed) {
+                // A bookkeeping failure must not invite a second installation.
+                log::warn!("Could not save the installed version: {error:#}");
+            }
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|error| format!("The installation task failed. {error}"))?
+}
+
+fn confirmed_download<'a>(
+    app: &'a App,
+    root: &Path,
+    version: &str,
+    file_name: &str,
+) -> Result<&'a DownloadedRelease, String> {
+    let changed = "The download changed. Close this dialog and check the file again.";
+    let download = app.downloaded.as_ref().ok_or(changed)?;
+    let path = Path::new(&download.path);
+    if download.version != version
+        || path.file_name().and_then(|name| name.to_str()) != Some(file_name)
+    {
+        return Err(changed.into());
+    }
+
+    let expected = download_paths(root, &app.id, &download.version, file_name)
+        .map_err(|_| changed)?
+        .completed;
+    let missing = "The downloaded file is missing or unsafe. Download it again.";
+    if path != expected || !path.is_file() {
+        return Err(missing.into());
+    }
+    // Reject links in the cache, but allow a symlinked home directory
+    // above it, as on Fedora Silverblue.
+    for component in path.ancestors().take_while(|dir| dir.starts_with(root)) {
+        if component
+            .symlink_metadata()
+            .map_err(|_| missing)?
+            .is_symlink()
+        {
+            return Err(missing.into());
+        }
+    }
+    // A different local user could have recreated the temporary directory
+    // after a reboot. Check ownership before trusting even a matching path.
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let owner = std::fs::metadata("/proc/self").map_err(|_| missing)?.uid();
+        let cache = std::fs::metadata(root).map_err(|_| missing)?;
+        if cache.uid() != owner || cache.mode() & 0o077 != 0 {
+            return Err(missing.into());
+        }
+    }
+    Ok(download)
 }
 
 #[tauri::command]
@@ -1040,7 +1126,7 @@ pub async fn download_and_install(
     // Held for the rest of the command: any other download is refused rather
     // than racing this one, and the slot is freed on every exit path including
     // the error returns below. Named so the refusal can say what is running.
-    let download_operation = format!("{} ({})", app.name, app.id);
+    let download_operation = format!("The download for {}", app.name);
     let _download_guard =
         InFlightDownloadGuard::acquire(&download_operation, Arc::clone(&state.active_download))?;
 
@@ -1136,30 +1222,25 @@ pub async fn download_and_install(
         remove_other_downloads(&download_root(), &app.id, &download_path);
     }
 
-    // Record what the cache now holds, so the UI can offer "show it in the
-    // file manager" instead of a download button for this version.
-    let recorded = state.storage.apply_download(
-        &app,
-        DownloadedRelease {
-            version: release.version.clone(),
-            path: download_path.to_string_lossy().into_owned(),
-        },
-        looked_up_at,
-    );
+    // The folder button can reopen the install dialog for this download.
+    let download = DownloadedRelease {
+        version: release.version.clone(),
+        path: download_path.to_string_lossy().into_owned(),
+    };
+    let recorded = state
+        .storage
+        .apply_download(&app, download.clone(), looked_up_at);
     let unlisted = unlisted_download_reason(&app, recorded);
 
-    // Installing takes special privileges, so that part is the user's. On
-    // Linux it also depends on the distribution and the format, and the
-    // frontend shows how; on macOS the file is revealed in Finder. A file the
-    // list does not lead to is revealed everywhere, because the guide's
-    // buttons go through the list.
+    // The Linux dialog acts on a recorded download by app ID. Unlisted
+    // files can only be revealed, as on macOS.
     let guide = match unlisted {
         Some(_) => None,
-        None => install_guide(&app, &download_path).await,
+        None => install_guide(&app, download).await,
     };
     let mut message = if guide.is_some() {
         format!(
-            "Downloaded {}. Click its folder button to see how to install it.",
+            "Downloaded {}. Click its folder button to continue.",
             release.file_name
         )
     } else {
@@ -1441,7 +1522,7 @@ impl Drop for PartialDownload {
 
 /// Where downloads are kept: in the temporary folder, which the system clears
 /// by itself. Inside a Flatpak that folder is private, so neither the file
-/// manager nor the command that installs a download could open the file. The
+/// manager nor the host installer could open the file. The
 /// cache folder has the same path inside and outside.
 fn download_root() -> PathBuf {
     let parent = if in_flatpak() {
@@ -2020,6 +2101,37 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn only_the_confirmed_regular_file_in_this_downloads_cache_can_be_installed() {
+        let mut app = checked_app();
+        let root = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(uuid::Uuid::new_v4().to_string());
+        ensure_private_cache_directory(&root).unwrap();
+        let paths = download_paths(&root, &app.id, "1.1.0", "tool.deb").unwrap();
+        create_private_directory(&paths.directory).unwrap();
+        app.downloaded.as_mut().unwrap().path = paths.completed.to_str().unwrap().into();
+        let confirmed = |app: &App| confirmed_download(app, &root, "1.1.0", "tool.deb").is_ok();
+        assert!(!confirmed(&app));
+        std::fs::write(&paths.completed, b"package").unwrap();
+        assert!(confirmed(&app));
+        assert!(confirmed_download(&app, &root, "1.2.0", "tool.deb").is_err());
+        assert!(confirmed_download(&app, &root, "1.1.0", "other.deb").is_err());
+        let mut different = app.clone();
+        different.id = "different".to_string();
+        assert!(!confirmed(&different));
+
+        let other = root.join("tool.deb");
+        std::fs::rename(&paths.completed, &other).unwrap();
+        std::os::unix::fs::symlink(&other, &paths.completed).unwrap();
+        assert!(!confirmed(&app));
+        app.downloaded.as_mut().unwrap().path = other.to_str().unwrap().into();
+        assert!(!confirmed(&app));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn download_paths_are_scoped_to_the_app_and_version() {
         let root = Path::new("/tmp/cache");
@@ -2222,8 +2334,11 @@ mod tests {
     #[test]
     fn downloads_are_globally_serialized_and_the_slot_is_reusable() {
         let active_download = Arc::new(Mutex::new(None));
-        let first = InFlightDownloadGuard::acquire("App One (app-1)", Arc::clone(&active_download))
-            .unwrap();
+        let first = InFlightDownloadGuard::acquire(
+            "The download for App One",
+            Arc::clone(&active_download),
+        )
+        .unwrap();
 
         // A different app is refused too, not just the same one: there is only
         // one progress dialog to report into.
@@ -2234,7 +2349,7 @@ mod tests {
             };
         assert_eq!(
             error,
-            "A download for App One (app-1) is already in progress; wait for it to finish before starting another"
+            "The download for App One is already in progress. Wait for it to finish."
         );
 
         drop(first);
@@ -2254,7 +2369,9 @@ mod tests {
         }));
         assert!(active_download.is_poisoned());
 
-        assert!(InFlightDownloadGuard::acquire("App One (app-1)", active_download).is_ok());
+        assert!(
+            InFlightDownloadGuard::acquire("The download for App One", active_download).is_ok()
+        );
     }
 
     #[tokio::test]

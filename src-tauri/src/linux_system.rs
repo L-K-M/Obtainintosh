@@ -1,7 +1,7 @@
 //! What the Linux system Obtainintosh runs on installs, and how.
 //!
 //! The picker in `sources` ranks release assets by it, `installer` asks its
-//! package manager what is installed, and `install_guide` names the command
+//! package manager what is installed, and `install_guide` runs the installer
 //! for a download. It compiles on macOS too, so its tests run on both.
 
 use serde::Serialize;
@@ -494,7 +494,18 @@ pub fn in_flatpak() -> bool {
 /// when it is missing or failed. Inside the Flatpak that takes the permission
 /// to talk to `org.freedesktop.Flatpak`; without it the answer is None.
 pub fn run_on_host(program: &str, arguments: &[&str]) -> Option<String> {
-    let mut command = if in_flatpak() {
+    let mut command = host_command(program);
+    let output = command.args(arguments).stdin(Stdio::null()).output().ok()?;
+    if !output.status.success() {
+        log::debug!("{program} failed with {}", output.status);
+        return None;
+    }
+    Some(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+/// Both package queries and installations need the host's tools and libraries.
+pub(crate) fn host_command(program: &str) -> Command {
+    if in_flatpak() {
         let mut spawn = Command::new("flatpak-spawn");
         spawn.args(["--host", program]);
         spawn
@@ -507,13 +518,7 @@ pub fn run_on_host(program: &str, arguments: &[&str]) -> Option<String> {
             };
         }
         direct
-    };
-    let output = command.args(arguments).stdin(Stdio::null()).output().ok()?;
-    if !output.status.success() {
-        log::debug!("{program} failed with {}", output.status);
-        return None;
     }
-    Some(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
 /// Folders the dynamic linker looks in before the system's.

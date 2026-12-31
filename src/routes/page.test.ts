@@ -67,8 +67,8 @@ const APP: App = {
 const GUIDE: InstallGuide = {
     fileName: 'my-app-1.2.0-1.x86_64.rpm',
     format: 'rpm',
-    command: 'sudo dnf install ./my-app-1.2.0-1.x86_64.rpm',
-    needsRestart: false,
+    version: '1.2.0',
+    installer: { kind: 'dnf' },
     needsFlatpak: false,
     otherFormat: null
 };
@@ -118,7 +118,7 @@ it('reads the initial inactive state without waiting for a focus event', async (
     await waitFor(() => expect(container.querySelector('.window-unfocused')).not.toBeNull());
 });
 
-it('explains how to install a finished download', async () => {
+it('installs a finished download only after confirmation and reloads the app list', async () => {
     native.answers = {
         get_all_apps: [APP],
         download_and_install: { message: 'Downloaded My App.', guide: GUIDE }
@@ -127,9 +127,16 @@ it('explains how to install a finished download', async () => {
 
     await fireEvent.click(await findByRole('button', { name: 'Update' }));
 
-    await waitFor(() => expect(getByRole('dialog').textContent).toContain(GUIDE.command));
-    // The dialog replaces the message.
+    await waitFor(() => expect(getByRole('dialog').textContent).toContain(GUIDE.fileName));
     expect(document.body.textContent).not.toContain('Downloaded My App.');
+    expect(native.invoke).not.toHaveBeenCalledWith('install_download', expect.anything());
+
+    native.answers.get_all_apps = [{ ...APP, current_version: '1.2.0' }];
+    await fireEvent.click(getByRole('button', { name: 'Install' }));
+    await waitFor(() => expect(native.invoke).toHaveBeenCalledWith('install_download', {
+        appId: APP.id, version: GUIDE.version, fileName: GUIDE.fileName
+    }));
+    await waitFor(() => expect(document.body.textContent).toContain('Up to Date'));
 });
 
 it('reports a finished download that needs no explanation', async () => {
@@ -145,20 +152,20 @@ it('reports a finished download that needs no explanation', async () => {
     expect(queryByRole('dialog')).toBeNull();
 });
 
-it('explains an earlier download again, or shows its file', async () => {
+it('offers to install a cached download, or shows its file', async () => {
     native.answers = {
         get_all_apps: [{ ...APP, downloaded: { version: '1.2.0', path: '/tmp/my-app.rpm' } }],
         get_install_guide: GUIDE,
         reveal_downloaded_file: 'Showing the file.'
     };
-    const { findByRole, getByRole, getByText, queryByRole } = render(Page);
+    const { findByRole, getByText, queryByRole } = render(Page);
     const folderButton = await findByRole('button', { name: 'Continue with downloaded file' });
 
     await fireEvent.click(folderButton);
-    await waitFor(() => expect(getByRole('dialog').textContent).toContain(GUIDE.command));
+    expect(await findByRole('button', { name: 'Install' })).toBeTruthy();
     expect(native.invoke).not.toHaveBeenCalledWith('reveal_downloaded_file', expect.anything());
 
-    await fireEvent.click(getByText('Done'));
+    await fireEvent.click(getByText('Cancel'));
     await waitFor(() => expect(queryByRole('dialog')).toBeNull());
 
     native.answers.get_install_guide = null;

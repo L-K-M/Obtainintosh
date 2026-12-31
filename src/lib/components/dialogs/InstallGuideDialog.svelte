@@ -1,16 +1,24 @@
 <script lang="ts">
-    import { onDestroy } from 'svelte';
+    import { tick } from 'svelte';
     import { Button, ModalDialog } from '@lkmc/system7-ui';
     import type { InstallGuide, PackageFormat } from '#lib/types.ts';
+    import { getErrorMessage } from '#lib/util/errors.ts';
 
-    // Shown on Linux once a file is downloaded. Installing it takes the
-    // administrator's password and a tool that depends on the distribution,
-    // so this names the command and leaves running it to the user.
-    export let guide: InstallGuide;
-    export let onreveal: (() => void) | undefined = undefined;
-    export let onclose: (() => void) | undefined = undefined;
+    interface Props {
+        guide: InstallGuide;
+        sourceUrl?: string;
+        oninstall: () => Promise<void>;
+        onreveal: () => void;
+        onclose: () => void;
+    }
 
-    const COPIED_LABEL_MS = 2000;
+    let { guide, sourceUrl, oninstall, onreveal, onclose }: Props = $props();
+    let phase = $state<'ready' | 'installing' | 'installed' | 'failed'>('ready');
+    let failure = $state('');
+    let buttons: HTMLDivElement;
+    const busy = $derived(phase === 'installing');
+    const installer = $derived(guide.installer);
+    const source = $derived(repository(sourceUrl));
 
     const FORMAT_NAMES: Record<PackageFormat, string> = {
         deb: 'a .deb package',
@@ -21,115 +29,132 @@
         archive: 'an archive'
     };
 
-    let commandElement: HTMLElement;
-    let copyState: 'idle' | 'copied' | 'failed' = 'idle';
-    let copiedTimer: ReturnType<typeof setTimeout> | undefined;
-
-    $: instruction = getInstruction(guide);
-
-    function getInstruction(guide: InstallGuide): string {
-        if (guide.format === null) return 'Open it to install the font.';
-        if (guide.format === 'archive') {
-            return "Unpack it to use the program. Obtainintosh can't see unpacked programs, so the list won't show this version as installed.";
-        }
-        if (!guide.command) {
-            return "Its name contains characters that aren't safe to paste into a terminal. Install it from the file manager.";
-        }
-        if (guide.format === 'appimage') {
-            return 'To install it, run this command in a terminal. It copies the file and makes it executable:';
-        }
-        return 'To install it, run this command in a terminal:';
-    }
-
-    async function copyCommand() {
-        if (!guide.command) return;
-        clearTimeout(copiedTimer);
+    // Repository URLs may contain credentials or query parameters.
+    function repository(url?: string) {
+        if (!url) return null;
         try {
-            await navigator.clipboard.writeText(guide.command);
-            copyState = 'copied';
-            copiedTimer = setTimeout(() => (copyState = 'idle'), COPIED_LABEL_MS);
+            const { origin, pathname } = new URL(url);
+            return origin + pathname;
         } catch {
-            // Selected, so that Ctrl+C is all that is left to do.
-            getSelection()?.selectAllChildren(commandElement);
-            copyState = 'failed';
+            return null;
         }
     }
 
-    // Return activates the outlined button, System 7 style, unless focus is
-    // on a button, which keeps its own.
-    function handleKeydown(event: KeyboardEvent) {
-        if (event.key !== 'Enter' || event.target instanceof HTMLButtonElement) return;
-        event.preventDefault();
-        if (guide.command) void copyCommand();
-        else onreveal?.();
+    function close() {
+        if (!busy) onclose();
     }
 
-    onDestroy(() => clearTimeout(copiedTimer));
+    async function install() {
+        if (!installer || busy || phase === 'installed') return;
+        phase = 'installing';
+        try {
+            await oninstall();
+            phase = 'installed';
+        } catch (error) {
+            failure = getErrorMessage(error, 'Installation failed.');
+            phase = 'failed';
+        }
+        // Disabling the focused button during the install loses focus.
+        await tick();
+        buttons?.querySelector<HTMLButtonElement>('button[data-default]')?.focus();
+    }
+
+    function handleKeydown(event: KeyboardEvent) {
+        if (event.key !== 'Enter') return;
+        if (event.repeat || busy) {
+            event.preventDefault();
+            return;
+        }
+        if (event.target instanceof HTMLButtonElement) return;
+        event.preventDefault();
+        if (phase === 'installed') close();
+        else if (installer) void install();
+        else onreveal();
+    }
 </script>
 
-<svelte:window on:keydown|capture={handleKeydown} />
+<svelte:window onkeydowncapture={handleKeydown} />
 
-<ModalDialog width="480px" {onclose}>
+<ModalDialog width="480px" onclose={close}>
     <div class="install-guide">
-        <p>{guide.fileName} is downloaded.</p>
-        {#if guide.otherFormat}
-            <p>
-                The installed version is {FORMAT_NAMES[guide.otherFormat]}. Remove it first, or you
-                will have the program twice.
-            </p>
-        {/if}
-        {#if guide.needsFlatpak}
-            <p>This system doesn't have Flatpak yet. Install the flatpak package first.</p>
-        {/if}
-        <p>{instruction}</p>
-        {#if guide.command}
-            <pre bind:this={commandElement} class="command">{guide.command}</pre>
-        {/if}
-        {#if guide.command && guide.needsRestart}
-            <p>Then restart the computer to use it.</p>
-        {/if}
-        {#if copyState === 'failed'}
-            <p role="alert">The command couldn't be copied. It is selected, so press Ctrl+C.</p>
+        {#if phase === 'installed'}
+            <p role="status">{guide.fileName} was installed.</p>
+            {#if installer?.kind === 'ostree'}
+                <p>Restart the computer to use it.</p>
+            {/if}
+        {:else if busy}
+            <p role="status">Installing {guide.fileName}…</p>
+        {:else}
+            {#if installer}
+                <p>Install <bdi>{guide.fileName}</bdi>?</p>
+                {#if source}
+                    <p>From <bdi>{source}</bdi></p>
+                {/if}
+                {#if installer.kind === 'appimage'}
+                    <p>The AppImage will be copied to {installer.target} and made executable. This replaces any file there with the same name.</p>
+                {:else if installer.kind === 'flatpak' && installer.target === 'user'}
+                    <p>Flatpak will install this for your account.</p>
+                {:else if installer.kind === 'flatpak' && installer.target !== 'system'}
+                    <p>Flatpak will use the “{installer.target}” installation.</p>
+                {:else}
+                    <p>This installs the package and its dependencies for all users. Linux may ask for authorization.</p>
+                {/if}
+                {#if installer.kind === 'ostree'}
+                    {#if installer.target}
+                        <p>This replaces {installer.target}.</p>
+                    {/if}
+                    <p>Restart the computer after installation to use it.</p>
+                {/if}
+            {:else}
+                <p>{guide.fileName} is downloaded.</p>
+                {#if guide.needsFlatpak}
+                    <p>Install Flatpak first, then restart Obtainintosh.</p>
+                {:else if guide.format === null}
+                    <p>Open it to install the font.</p>
+                {:else if guide.format === 'archive'}
+                    <p>Unpack it to use the program. Obtainintosh can't detect unpacked programs.</p>
+                {:else}
+                    <p>Obtainintosh can't install this file on your system. Open it in the file manager.</p>
+                {/if}
+            {/if}
+            {#if guide.otherFormat}
+                <p>The installed version is {FORMAT_NAMES[guide.otherFormat]}. Installing this file will add a second copy.</p>
+            {/if}
+            {#if phase === 'failed'}
+                <p role="alert">{failure}</p>
+            {/if}
         {/if}
     </div>
-    <!-- The outlined button goes last, at the right. -->
-    <div class="button-row">
-        {#if guide.command}
-            <Button onclick={() => onreveal?.()}>Show File</Button>
-        {/if}
-        <span class="spacer"></span>
-        <Button onclick={() => onclose?.()}>Done</Button>
-        {#if guide.command}
-            <!-- Wide enough for both labels, so that it keeps its place. -->
-            <Button variant="primary" onclick={copyCommand} style="min-width: 100px" aria-live="polite">
-                {copyState === 'copied' ? 'Copied' : 'Copy'}
+    <div class="button-row" bind:this={buttons}>
+        {#if installer && phase !== 'installed'}
+            <Button onclick={onreveal} disabled={busy}>Show File</Button>
+            <span class="spacer"></span>
+            <Button onclick={close} disabled={busy}>Cancel</Button>
+            <Button variant="primary" data-default onclick={install} disabled={busy}>
+                {phase === 'failed' ? 'Try Again' : 'Install'}
             </Button>
         {:else}
-            <Button variant="primary" onclick={() => onreveal?.()}>Show File</Button>
+            <span class="spacer"></span>
+            {#if installer}
+                <Button variant="primary" data-default onclick={close}>Done</Button>
+            {:else}
+                <Button onclick={close}>Done</Button>
+                <Button variant="primary" onclick={onreveal}>Show File</Button>
+            {/if}
         {/if}
     </div>
 </ModalDialog>
 
 <style>
+    .install-guide {
+        max-height: calc(100vh - 160px);
+        overflow: auto;
+    }
+
     .install-guide p {
         margin: 0 0 10px;
         line-height: 1.3;
-        /* File names have no spaces to break at. */
         overflow-wrap: anywhere;
-    }
-
-    .command {
-        margin: 0 0 10px;
-        padding: 6px 8px;
-        border: 1px solid var(--system7-color-ink, #000);
-        max-height: 140px;
-        overflow: auto;
-        line-height: 1.2;
-        white-space: pre-wrap;
-        overflow-wrap: anywhere;
-        user-select: all;
-        -webkit-user-select: all;
-        cursor: text;
     }
 
     .button-row {
