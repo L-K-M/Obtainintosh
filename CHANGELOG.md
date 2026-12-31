@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.8.0 - 2026-12-31
+
+- Linux: install a downloaded release or a cached file from Obtainintosh.
+  **Install** runs the package manager for `.deb`, `.rpm` and pacman
+  packages, installs or updates Flatpak bundles, and copies AppImages into
+  `~/Applications` or beside the installed copy. Linux handles administrator
+  authorization through `pkexec` or the package manager, so Obtainintosh never
+  receives your password. A failed install shows the error with a **Retry**
+  button, and a successful one updates the installed version. **Show File**
+  remains for manual installation, fonts and archives.
+
 ## 1.7.1 - 2026-12-30
 
 1.7.0 was never published, so everything listed under it is new here as well.
