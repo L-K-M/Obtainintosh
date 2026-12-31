@@ -10,7 +10,7 @@ Obtainintosh currently supports GitHub repositories and Forgejo instances, inclu
 > [!IMPORTANT]
 > Only install releases from sources you trust. Linux packages can run code with administrator privileges.
 
-**Latest release:** v<!-- version -->1.7.1<!-- /version --> | [Download from GitHub Releases](https://github.com/L-K-M/Obtainintosh/releases/latest)
+**Latest release:** v<!-- version -->1.8.0<!-- /version --> | [Download from GitHub Releases](https://github.com/L-K-M/Obtainintosh/releases/latest)
 
 ![Main window screenshot showing a list of programs in different states](./screenshot.png)
 
