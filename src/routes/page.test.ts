@@ -250,3 +250,18 @@ it('sorts by the status the rows show, starting with what needs attention', asyn
         'Not Installed'
     ]);
 });
+
+it('leaves no selection behind when a dialog opened by keyboard closes', async () => {
+    const { findByRole, getByText, queryByRole } = render(Page);
+    // Let the check on launch finish, so its dialog is not the one found.
+    await waitFor(() => expect(native.invoke).toHaveBeenCalledWith('check_for_updates', expect.anything()));
+    await waitFor(() => expect(queryByRole('dialog')).toBeNull());
+
+    await fireEvent.keyDown(window, { key: 'n', ctrlKey: true });
+    const dialog = await findByRole('dialog');
+    document.getSelection()!.selectAllChildren(getByText('Repository URL'));
+    await fireEvent.keyDown(dialog, { key: 'Escape' });
+
+    await waitFor(() => expect(queryByRole('dialog')).toBeNull());
+    expect(document.getSelection()!.rangeCount).toBe(0);
+});
