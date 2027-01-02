@@ -6,6 +6,9 @@
   another assistive tool running, a cursor or selected text left behind by the
   closed dialog crashed WebKitGTK, for example after adding a program with
   Ctrl+N and Enter.
+- Linux: the window reloads by itself when its web process crashes. It used to
+  stay frozen until Obtainintosh was restarted. If it keeps crashing,
+  Obtainintosh asks whether to reload it or quit.
 
 ## 1.8.0 - 2026-12-31
 
