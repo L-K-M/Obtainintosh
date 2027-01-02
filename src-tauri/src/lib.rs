@@ -5,6 +5,8 @@ mod install_guide;
 mod installer;
 mod linux_system;
 mod models;
+#[cfg(target_os = "linux")]
+mod renderer_recovery;
 mod sources;
 mod storage;
 mod system_colors;
@@ -40,6 +42,12 @@ pub fn run() {
                 // Decoration tracking is optional; failures must not block startup.
                 window_activity::track(&window).unwrap_or_else(|error| {
                     log::warn!("Failed to track window activity: {error}");
+                });
+
+                // Tauri reloads a crashed page by itself on macOS only.
+                #[cfg(target_os = "linux")]
+                renderer_recovery::watch(&window).unwrap_or_else(|error| {
+                    log::warn!("Failed to watch for web process crashes: {error}");
                 });
             }
 

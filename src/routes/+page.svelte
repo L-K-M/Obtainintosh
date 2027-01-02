@@ -28,6 +28,7 @@
     import { appStore } from '#lib/util/appStore.ts';
     import { getErrorMessage } from '#lib/util/errors.ts';
     import { notifications } from '#lib/util/notifications.ts';
+    import { clearStrandedSelections } from '#lib/util/strandedSelection.ts';
     import { TauriService } from '#lib/tauri.ts';
 
     type AddModal = {type: 'add'; app: App | null};
@@ -79,6 +80,8 @@
         // Load the list, then quietly check for updates in the background
         appStore.loadApps().then(() => appStore.checkForUpdates(true));
         void loadSystemColors();
+
+        const stopClearingSelections = clearStrandedSelections(document.body);
 
         const unlistenFocus = windowManager.subscribeActivity(windowFocused.set);
 
@@ -165,6 +168,7 @@
         // Cleanup on unmount
         return () => {
             window.removeEventListener('keydown', onKeyDown);
+            stopClearingSelections();
             unlistenFocus();
             unlistenAddApp.then(fn => fn());
             unlistenCheckAll.then(fn => fn());

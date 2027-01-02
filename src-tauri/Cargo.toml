@@ -37,6 +37,8 @@ tauri-plugin-dialog = "2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.19"
+# The version Tauri uses, to reach the web view it created.
+webkit2gtk = { version = "3", features = ["v2_20"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSColor", "NSColorSpace", "objc2-core-foundation"] }
