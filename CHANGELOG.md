@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.8.1 - 2027-01-02
 
 - Linux: closing a dialog no longer freezes the window. With a screen reader or
   another assistive tool running, a cursor or selected text left behind by the
